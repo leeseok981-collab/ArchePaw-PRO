@@ -136,12 +136,12 @@ export async function verifyFirebaseIdToken(
 
 async function resolveInquiryAdmin(
   req: express.Request,
-): Promise<{ provider: 'naver' | 'firebase'; uid: string; email: string } | null> {
-  const naverSess = getAuthenticatedNaverSession(req);
-  if (naverSess?.email && naverSess.email.toLowerCase() === INQUIRY_ADMIN_EMAIL) {
+): Promise<{ provider: 'naver' | 'kakao' | 'discord' | 'firebase'; uid: string; email: string } | null> {
+  const socialSess = getAuthenticatedNaverSession(req);
+  if (socialSess?.email && socialSess.email.toLowerCase() === INQUIRY_ADMIN_EMAIL) {
     return {
-      provider: 'naver',
-      uid: naverSess.uid,
+      provider: socialSess.provider,
+      uid: socialSess.uid,
       email: INQUIRY_ADMIN_EMAIL,
     };
   }
@@ -286,11 +286,11 @@ export function registerInquiryRoutes(app: express.Express): void {
     let senderProvider = 'guest';
     let senderEmail: string | null = null;
 
-    const naverSess = getAuthenticatedNaverSession(req);
-    if (naverSess) {
-      senderUid = naverSess.uid;
-      senderProvider = 'naver';
-      senderEmail = naverSess.email;
+    const socialSess = getAuthenticatedNaverSession(req);
+    if (socialSess) {
+      senderUid = socialSess.uid;
+      senderProvider = socialSess.provider;
+      senderEmail = socialSess.email;
     } else {
       const authHeader = String(req.headers.authorization || '');
       const bearerToken = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';

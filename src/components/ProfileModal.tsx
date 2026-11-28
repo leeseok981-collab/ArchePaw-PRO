@@ -161,10 +161,10 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
 
   const accountLabel = firebaseUser
     ? firebaseUser.email || firebaseUser.displayName || 'Google / 이메일 계정'
-    : naverUser?.email || naverUser?.nickname || '네이버 회원';
+    : naverUser?.email || naverUser?.nickname || (naverUser?.provider === 'kakao' ? '카카오 회원' : naverUser?.provider === 'discord' ? '디스코드 회원' : '네이버 회원');
 
   const accountProviderBadge = naverUser
-    ? '네이버'
+    ? (naverUser.provider === 'kakao' ? '카카오' : naverUser.provider === 'discord' ? '디스코드' : '네이버')
     : firebaseUser?.providerData?.some((p) => p.providerId === 'google.com')
       ? 'Google'
       : '이메일';
@@ -487,11 +487,17 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
                       type="button"
                       onClick={() => {
                         setAvatarData(naverUser.profileImage || '');
-                        setAvatarKind(naverUser.profileImage ? 'naver' : 'none');
+                        setAvatarKind(naverUser.profileImage ? (naverUser.provider || 'naver') : 'none');
                       }}
-                      className="px-3 py-2 rounded-lg bg-[#03C75A]/15 hover:bg-[#03C75A]/25 border border-[#03C75A]/45 text-xs font-semibold text-[#86efac] cursor-pointer transition-colors"
+                      className={`px-3 py-2 rounded-lg border text-xs font-semibold cursor-pointer transition-colors ${
+                        naverUser.provider === 'kakao'
+                          ? 'bg-[#fee500]/15 hover:bg-[#fee500]/25 border-[#fee500]/50 text-[#fde047]'
+                          : naverUser.provider === 'discord'
+                            ? 'bg-[#5865F2]/15 hover:bg-[#5865F2]/25 border-[#5865F2]/50 text-[#a5b4fc]'
+                            : 'bg-[#03C75A]/15 hover:bg-[#03C75A]/25 border-[#03C75A]/45 text-[#86efac]'
+                      }`}
                     >
-                      네이버 프사 사용
+                      {naverUser.provider === 'kakao' ? '카카오' : naverUser.provider === 'discord' ? '디스코드' : '네이버'} 프사 사용
                     </button>
                   )}
 

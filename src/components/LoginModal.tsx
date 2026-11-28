@@ -28,6 +28,12 @@ import {
   pollNaverOAuth,
   startNaverOAuth,
 } from '../naverAuth';
+import {
+  type SocialProvider,
+  exchangeSocialOAuthCode,
+  pollSocialOAuth,
+  startSocialOAuth,
+} from '../socialAuth';
 import { TurnstileWidget } from './TurnstileWidget';
 
 interface LoginModalProps {
@@ -70,6 +76,9 @@ export const LoginModal: React.FC<LoginModalProps> = ({
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [naverBusy, setNaverBusy] = useState(false);
+  const [kakaoBusy, setKakaoBusy] = useState(false);
+  const [discordBusy, setDiscordBusy] = useState(false);
+  const socialActiveProviderRef = useRef<SocialProvider>('naver');
 
   const [turnstileVerified, setTurnstileVerified] = useState(false);
   const [turnstileGrant, setTurnstileGrant] = useState<string | null>(null);
@@ -117,7 +126,22 @@ export const LoginModal: React.FC<LoginModalProps> = ({
     if (!data || typeof data.type !== 'string') return;
     if (naverCompletedRef.current) return;
 
-    if (data.type === 'NAVER_OAUTH_SUCCESS' && typeof data.exchangeCode === 'string') {
+    const isSuccess =
+      data.type === 'NAVER_OAUTH_SUCCESS' ||
+      data.type === 'KAKAO_OAUTH_SUCCESS' ||
+      data.type === 'DISCORD_OAUTH_SUCCESS';
+    const isError =
+      data.type === 'NAVER_OAUTH_ERROR' ||
+      data.type === 'KAKAO_OAUTH_ERROR' ||
+      data.type === 'DISCORD_OAUTH_ERROR';
+
+    let provider: SocialProvider = 'naver';
+    if (data.type.startsWith('KAKAO_')) provider = 'kakao';
+    else if (data.type.startsWith('DISCORD_')) provider = 'discord';
+
+    const providerName = provider === 'kakao' ? '카카오' : provider === 'discord' ? '디스코드' : '네이버';
+
+    if (isSuccess && typeof data.exchangeCode === 'string') {
       naverCompletedRef.current = true;
       const popupToClose = naverPopupRef.current;
       clearNaverPopupMonitor();
@@ -130,13 +154,13 @@ export const LoginModal: React.FC<LoginModalProps> = ({
       }
       setNaverBusy(true);
       setErrorMsg(null);
-      void exchangeNaverOAuthCode(data.exchangeCode)
+      void exchangeSocialOAuthCode(provider, data.exchangeCode)
         .then((bundle) => {
           onNaverAuthenticated(bundle);
           const displayLabel =
-            bundle.user.nickname || bundle.user.email || '네이버 회원';
-          setSuccessMsg(`${displayLabel}님, 네이버 로그인이 완료되었습니다!`);
-          onShowToast(`${displayLabel}님으로 네이버 로그인되었습니다.`);
+            bundle.user.nickname || bundle.user.email || `${providerName} 회원`;
+          setSuccessMsg(`${displayLabel}님, ${providerName} 로그인이 완료되었습니다!`);
+          onShowToast(`${displayLabel}님으로 ${providerName} 로그인되었습니다.`);
           window.setTimeout(() => {
             onClose();
           }, 450);
@@ -145,14 +169,16 @@ export const LoginModal: React.FC<LoginModalProps> = ({
           setErrorMsg(
             err instanceof Error
               ? err.message
-              : '네이버 로그인 세션 생성 중 오류가 발생했습니다.',
+              : `${providerName} 로그인 세션 생성 중 오류가 발생했습니다.`,
           );
           setNaverPrefetchNonce((n) => n + 1);
         })
         .finally(() => {
           setNaverBusy(false);
+          setKakaoBusy(false);
+          setDiscordBusy(false);
         });
-    } else if (data.type === 'NAVER_OAUTH_ERROR') {
+    } else if (isError) {
       naverCompletedRef.current = true;
       const popupToClose = naverPopupRef.current;
       clearNaverPopupMonitor();
@@ -164,8 +190,10 @@ export const LoginModal: React.FC<LoginModalProps> = ({
         }
       }
       setNaverBusy(false);
+      setKakaoBusy(false);
+      setDiscordBusy(false);
       setSuccessMsg(null);
-      setErrorMsg(data.message || '네이버 로그인이 취소되었거나 오류가 발생했습니다.');
+      setErrorMsg(data.message || `${providerName} 로그인이 취소되었거나 오류가 발생했습니다.`);
       setNaverPrefetchNonce((n) => n + 1);
     }
   };
@@ -269,30 +297,33 @@ export const LoginModal: React.FC<LoginModalProps> = ({
 
     window.addEventListener('message', handleMessage);
 
-    let channel: BroadcastChannel | null = null;
+    const channels: BroadcastChannel[] = [];
     if (typeof BroadcastChannel !== 'undefined') {
-      try {
-        channel = new BroadcastChannel('archepaw_naver_oauth');
-        channel.onmessage = (event: MessageEvent) => {
-          const data = event.data as
-            | { type?: string; exchangeCode?: string; message?: string; error?: string }
-            | undefined;
-          handleNaverPayloadRef.current(data);
-        };
-      } catch {
-        channel = null;
+      for (const chName of ['archepaw_naver_oauth', 'archepaw_social_oauth']) {
+        try {
+          const ch = new BroadcastChannel(chName);
+          ch.onmessage = (event: MessageEvent) => {
+            const data = event.data as
+              | { type?: string; exchangeCode?: string; message?: string; error?: string }
+              | undefined;
+            handleNaverPayloadRef.current(data);
+          };
+          channels.push(ch);
+        } catch {
+          // ignore
+        }
       }
     }
 
     return () => {
       window.removeEventListener('message', handleMessage);
-      if (channel) {
+      channels.forEach((ch) => {
         try {
-          channel.close();
+          ch.close();
         } catch {
           // ignore
         }
-      }
+      });
     };
   }, [open]);
 
@@ -424,24 +455,37 @@ export const LoginModal: React.FC<LoginModalProps> = ({
     }
   };
 
-  const startMonitoringNaverPopup = (popup: Window, pollId: string) => {
+  const startMonitoringSocialPopup = (provider: SocialProvider, popup: Window, pollId: string) => {
+    socialActiveProviderRef.current = provider;
     naverActivePollIdRef.current = pollId;
 
     const checkServerPoll = async () => {
       if (naverCompletedRef.current || naverActivePollIdRef.current !== pollId) return null;
       try {
-        const result = await pollNaverOAuth(pollId);
+        const result = await pollSocialOAuth(provider, pollId);
         if (naverCompletedRef.current || naverActivePollIdRef.current !== pollId) return null;
         if (result.status === 'success' && result.exchangeCode) {
+          const successType =
+            provider === 'kakao'
+              ? 'KAKAO_OAUTH_SUCCESS'
+              : provider === 'discord'
+                ? 'DISCORD_OAUTH_SUCCESS'
+                : 'NAVER_OAUTH_SUCCESS';
           handleNaverPayloadRef.current({
-            type: 'NAVER_OAUTH_SUCCESS',
+            type: successType,
             exchangeCode: result.exchangeCode,
           });
           return 'done' as const;
         }
         if (result.status === 'error') {
+          const errorType =
+            provider === 'kakao'
+              ? 'KAKAO_OAUTH_ERROR'
+              : provider === 'discord'
+                ? 'DISCORD_OAUTH_ERROR'
+                : 'NAVER_OAUTH_ERROR';
           handleNaverPayloadRef.current({
-            type: 'NAVER_OAUTH_ERROR',
+            type: errorType,
             error: result.error,
             message: result.message,
           });
@@ -456,6 +500,8 @@ export const LoginModal: React.FC<LoginModalProps> = ({
     naverServerPollRef.current = window.setInterval(() => {
       void checkServerPoll();
     }, 1300);
+
+    const providerName = provider === 'kakao' ? '카카오' : provider === 'discord' ? '디스코드' : '네이버';
 
     naverClosePollRef.current = window.setInterval(() => {
       if (!popup || popup.closed) {
@@ -472,8 +518,10 @@ export const LoginModal: React.FC<LoginModalProps> = ({
             if (outcome !== 'done' && !naverCompletedRef.current) {
               clearNaverPopupMonitor();
               setNaverBusy(false);
+              setKakaoBusy(false);
+              setDiscordBusy(false);
               setSuccessMsg(null);
-              setErrorMsg('네이버 로그인 창이 닫혔습니다. 다시 시도해 주세요.');
+              setErrorMsg(`${providerName} 로그인 창이 닫혔습니다. 다시 시도해 주세요.`);
               setNaverPrefetchNonce((n) => n + 1);
             }
           });
@@ -482,29 +530,34 @@ export const LoginModal: React.FC<LoginModalProps> = ({
     }, 350);
   };
 
-  const handleNaverClick = () => {
+  const handleSocialClick = (provider: SocialProvider) => {
+    socialActiveProviderRef.current = provider;
     setErrorMsg(null);
     setSuccessMsg(null);
 
+    const providerName = provider === 'kakao' ? '카카오' : provider === 'discord' ? '디스코드' : '네이버';
+
     if (!isOnline) {
-      setErrorMsg('오프라인 상태에서는 네이버 로그인을 사용할 수 없습니다.');
+      setErrorMsg(`오프라인 상태에서는 ${providerName} 로그인을 사용할 수 없습니다.`);
       return;
     }
     if (!turnstileVerified || !turnstileGrant) {
-      setErrorMsg('네이버 로그인 전 먼저 Cloudflare 보안 인증을 완료해 주세요.');
+      setErrorMsg(`${providerName} 로그인 전 먼저 Cloudflare 보안 인증을 완료해 주세요.`);
       return;
     }
 
     const prefetched =
+      provider === 'naver' &&
       prefetchedNaverRef.current &&
       prefetchedNaverRef.current.grant === turnstileGrant &&
       prefetchedNaverRef.current.reauth === Boolean(switchMode) &&
       prefetchedNaverRef.current.keepLoggedIn === keepLoggedIn
         ? prefetchedNaverRef.current
         : null;
-    prefetchedNaverRef.current = null;
+    if (provider === 'naver') {
+      prefetchedNaverRef.current = null;
+    }
 
-    // Open a compact, centered popup window synchronously inside the user click gesture
     const width = 500;
     const height = 660;
     const screenCompat = window.screen as (Screen & { availLeft?: number; availTop?: number }) | undefined;
@@ -518,7 +571,7 @@ export const LoginModal: React.FC<LoginModalProps> = ({
 
     const popup = window.open(
       prefetched ? prefetched.url : 'about:blank',
-      'archepaw_naver_oauth',
+      'archepaw_social_oauth',
       popupFeatures,
     );
 
@@ -539,16 +592,19 @@ export const LoginModal: React.FC<LoginModalProps> = ({
     clearNaverPopupMonitor();
     naverCompletedRef.current = false;
     naverPopupRef.current = popup;
-    setNaverBusy(true);
-    setSuccessMsg('네이버 로그인 팝업 창을 여는 중입니다...');
+    if (provider === 'kakao') setKakaoBusy(true);
+    else if (provider === 'discord') setDiscordBusy(true);
+    else setNaverBusy(true);
+
+    setSuccessMsg(`${providerName} 로그인 팝업 창을 여는 중입니다...`);
 
     if (prefetched) {
-      startMonitoringNaverPopup(popup, prefetched.pollId);
+      startMonitoringSocialPopup('naver', popup, prefetched.pollId);
       return;
     }
 
     try {
-      popup.document.title = '네이버 로그인 연결 중...';
+      popup.document.title = `${providerName} 로그인 연결 중...`;
       popup.document.body.style.background = '#0b111a';
       popup.document.body.style.color = '#f8fafc';
       popup.document.body.style.fontFamily = 'system-ui, sans-serif';
@@ -558,13 +614,13 @@ export const LoginModal: React.FC<LoginModalProps> = ({
       popup.document.body.style.height = '100vh';
       popup.document.body.style.margin = '0';
       const msgEl = popup.document.createElement('p');
-      msgEl.textContent = '네이버 로그인 페이지로 이동 중...';
+      msgEl.textContent = `${providerName} 로그인 페이지로 이동 중...`;
       popup.document.body.replaceChildren(msgEl);
     } catch {
-      // Ignore if browser restricts initial document access
+      // Ignore
     }
 
-    void startNaverOAuth(turnstileGrant, {
+    void startSocialOAuth(provider, turnstileGrant, {
       reauthenticate: Boolean(switchMode),
       keepLoggedIn,
     })
@@ -572,17 +628,21 @@ export const LoginModal: React.FC<LoginModalProps> = ({
         if (popup.closed) {
           clearNaverPopupMonitor();
           setNaverBusy(false);
+          setKakaoBusy(false);
+          setDiscordBusy(false);
           setSuccessMsg(null);
-          setErrorMsg('네이버 로그인 창이 닫혔습니다.');
+          setErrorMsg(`${providerName} 로그인 창이 닫혔습니다.`);
           setNaverPrefetchNonce((n) => n + 1);
           return;
         }
         popup.location.href = url;
-        startMonitoringNaverPopup(popup, pollId);
+        startMonitoringSocialPopup(provider, popup, pollId);
       })
       .catch((err) => {
         clearNaverPopupMonitor();
         setNaverBusy(false);
+        setKakaoBusy(false);
+        setDiscordBusy(false);
         setSuccessMsg(null);
         try {
           popup.close();
@@ -590,11 +650,15 @@ export const LoginModal: React.FC<LoginModalProps> = ({
           // ignore
         }
         setErrorMsg(
-          err instanceof Error ? err.message : '네이버 로그인을 시작하지 못했습니다.',
+          err instanceof Error ? err.message : `${providerName} 로그인을 시작하지 못했습니다.`,
         );
         setNaverPrefetchNonce((n) => n + 1);
       });
   };
+
+  const handleNaverClick = () => handleSocialClick('naver');
+  const handleKakaoClick = () => handleSocialClick('kakao');
+  const handleDiscordClick = () => handleSocialClick('discord');
 
   const activeAccount = firebaseUser || naverUser;
   const activeAccountTitle = firebaseUser
@@ -608,7 +672,7 @@ export const LoginModal: React.FC<LoginModalProps> = ({
       ? `네이버 계정 연동됨${naverUser.email ? ` · ${naverUser.email}` : ''} · 로그인 상태 유지 중`
       : '';
 
-  const actionsBlocked = busy || naverBusy || turnstileVerifying || !turnstileVerified;
+  const actionsBlocked = busy || naverBusy || kakaoBusy || discordBusy || turnstileVerifying || !turnstileVerified;
 
   return (
     <div
@@ -865,7 +929,7 @@ export const LoginModal: React.FC<LoginModalProps> = ({
                 <div className="flex-grow border-t border-white/10" />
               </div>
 
-              {/* Social Login Buttons: Google (left) & Naver (right) */}
+              {/* Social Login Buttons: Row 1 [Google / Naver], Row 2 [Kakao / Discord] */}
               <div className="grid grid-cols-2 gap-2.5">
                 <button
                   type="button"
@@ -915,6 +979,40 @@ export const LoginModal: React.FC<LoginModalProps> = ({
                     />
                   </svg>
                   <span>{naverBusy ? '연결 중...' : '네이버 로그인'}</span>
+                </button>
+
+                {/* Kakao (Under Google) */}
+                <button
+                  type="button"
+                  onClick={handleKakaoClick}
+                  disabled={actionsBlocked}
+                  className={`w-full h-10 py-2.5 px-3 rounded-xl font-bold text-xs flex items-center justify-center gap-2 transition-colors shadow whitespace-nowrap ${
+                    actionsBlocked
+                      ? 'bg-[#1e293b] text-[#64748b] cursor-not-allowed'
+                      : 'bg-[#FEE500] hover:bg-[#fedd00] text-[#191919] cursor-pointer'
+                  }`}
+                >
+                  <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                    <path d="M12 3c-5.523 0-10 3.582-10 8 0 2.868 1.905 5.38 4.779 6.758l-1.22 4.492c-.114.417.346.753.693.504l5.228-3.48c.17.014.346.026.52.026 5.523 0 10-3.582 10-8s-4.477-8-10-8z" />
+                  </svg>
+                  <span>{kakaoBusy ? '연결 중...' : '카카오 로그인'}</span>
+                </button>
+
+                {/* Discord (Under Naver) */}
+                <button
+                  type="button"
+                  onClick={handleDiscordClick}
+                  disabled={actionsBlocked}
+                  className={`w-full h-10 py-2.5 px-3 rounded-xl font-bold text-xs flex items-center justify-center gap-2 transition-colors shadow whitespace-nowrap ${
+                    actionsBlocked
+                      ? 'bg-[#1e293b] text-[#64748b] cursor-not-allowed'
+                      : 'bg-[#5865F2] hover:bg-[#4752c4] text-white cursor-pointer'
+                  }`}
+                >
+                  <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                    <path d="M20.317 4.37a19.791 19.791 0 0 0-4.885-1.515.074.074 0 0 0-.079.037c-.21.375-.444.864-.608 1.25a18.27 18.27 0 0 0-5.487 0 12.64 12.64 0 0 0-.617-1.25.077.077 0 0 0-.079-.037A19.736 19.736 0 0 0 3.677 4.37a.07.07 0 0 0-.032.027C.533 9.046-.32 13.58.099 18.057a.082.082 0 0 0 .031.057 19.9 19.9 0 0 0 5.993 3.03.078.078 0 0 0 .084-.028c.462-.63.874-1.295 1.226-1.994.021-.041.001-.09-.041-.106a13.107 13.107 0 0 1-1.872-.892.077.077 0 0 1-.008-.128 10.2 10.2 0 0 0 .372-.292.074.074 0 0 1 .077-.01c3.929 1.793 8.18 1.793 12.061 0a.074.074 0 0 1 .078.01c.12.098.246.198.373.292a.077.077 0 0 1-.006.127 12.299 12.299 0 0 1-1.873.894.077.077 0 0 0-.041.107c.36.698.772 1.362 1.225 1.993a.076.076 0 0 0 .084.028 19.839 19.839 0 0 0 6.002-3.03.077.077 0 0 0 .032-.054c.5-5.177-.838-9.674-3.549-13.66a.061.061 0 0 0-.031-.028zM8.02 15.33c-1.183 0-2.157-1.085-2.157-2.419 0-1.333.956-2.419 2.157-2.419 1.21 0 2.176 1.096 2.157 2.42 0 1.333-.956 2.418-2.157 2.418zm7.975 0c-1.183 0-2.157-1.085-2.157-2.419 0-1.333.955-2.419 2.157-2.419 1.21 0 2.176 1.096 2.157 2.42 0 1.333-.946 2.418-2.157 2.418z" />
+                  </svg>
+                  <span>{discordBusy ? '연결 중...' : '디스코드 로그인'}</span>
                 </button>
               </div>
 

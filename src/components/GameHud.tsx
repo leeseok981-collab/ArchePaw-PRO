@@ -198,7 +198,7 @@ interface GameHudProps {
   showFps: boolean;
   mobileUiScale: MobileUiScale;
   profileAvatarUrl?: string;
-  profileAvatarKind?: 'none' | 'preset' | 'google' | 'naver' | 'upload';
+  profileAvatarKind?: 'none' | 'preset' | 'google' | 'naver' | 'kakao' | 'discord' | 'upload';
   onOpenSettings: () => void;
   onOpenProfile: () => void;
   onEatFood: (foodId?: FoodId) => void;
@@ -1089,7 +1089,9 @@ export const GameHud: React.FC<GameHudProps> = ({
           profileAvatarUrl &&
           (profileAvatarKind === 'upload' ||
             profileAvatarKind === 'google' ||
-            profileAvatarKind === 'naver') ? (
+            profileAvatarKind === 'naver' ||
+            profileAvatarKind === 'kakao' ||
+            profileAvatarKind === 'discord') ? (
             <img
               src={profileAvatarUrl}
               alt="프로필 아바타"

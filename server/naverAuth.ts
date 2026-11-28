@@ -17,7 +17,7 @@ const TOKEN_CIPHER_KEY = crypto.createHash('sha256').update(SERVER_SIGNING_SECRE
 
 export interface PublicNaverUser {
   uid: string;
-  provider: 'naver';
+  provider: 'naver' | 'kakao' | 'discord';
   naverId: string;
   email: string | null;
   nickname: string | null;
@@ -371,14 +371,61 @@ function getAllowedCallbackOrigins(req: express.Request): Set<string> {
   return allowed;
 }
 
-function getSupportedNaverCallbackUrls(req: express.Request): string[] {
+function getSupportedNaverCallbackUrls(req: express.Request, provider: 'naver' | 'kakao' | 'discord' = 'naver'): string[] {
   const urls = new Set<string>();
-  const explicit = (process.env.NAVER_CALLBACK_URL || '').trim();
+  let explicit = '';
+  if (provider === 'naver') explicit = (process.env.NAVER_CALLBACK_URL || '').trim();
+  else if (provider === 'kakao') explicit = (process.env.KAKAO_CALLBACK_URL || '').trim();
+  else if (provider === 'discord') explicit = (process.env.DISCORD_CALLBACK_URL || '').trim();
   if (explicit) urls.add(explicit);
   for (const origin of getAllowedCallbackOrigins(req)) {
-    urls.add(`${origin}/auth/naver/callback`);
+    urls.add(`${origin}/api/auth/${provider}/callback`);
+    urls.add(`${origin}/auth/${provider}/callback`);
   }
   return Array.from(urls);
+}
+
+function resolveOAuthCallbackUrl(req: express.Request, provider: 'naver' | 'kakao' | 'discord', requestedOrigin?: unknown): string {
+  const allowedOrigins = getAllowedCallbackOrigins(req);
+
+  const tryMatchOrigin = (rawOrigin: unknown): string | null => {
+    if (typeof rawOrigin !== 'string' || !rawOrigin.trim()) return null;
+    try {
+      const parsed = new URL(rawOrigin.trim());
+      if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return null;
+      if (allowedOrigins.has(parsed.origin)) {
+        return `${parsed.origin}/api/auth/${provider}/callback`;
+      }
+    } catch {
+      return null;
+    }
+    return null;
+  };
+
+  const fromClient = tryMatchOrigin(requestedOrigin);
+  if (fromClient) return fromClient;
+
+  const fromHeaderOrigin = tryMatchOrigin(req.headers.origin);
+  if (fromHeaderOrigin) return fromHeaderOrigin;
+
+  let explicit = '';
+  if (provider === 'naver') explicit = (process.env.NAVER_CALLBACK_URL || '').trim();
+  else if (provider === 'kakao') explicit = (process.env.KAKAO_CALLBACK_URL || '').trim();
+  else if (provider === 'discord') explicit = (process.env.DISCORD_CALLBACK_URL || '').trim();
+  if (explicit) return explicit;
+
+  const appUrl = (process.env.APP_URL || '').trim();
+  if (appUrl) {
+    try {
+      return `${new URL(appUrl).origin}/api/auth/${provider}/callback`;
+    } catch {
+      // fall through
+    }
+  }
+
+  const host = String(req.headers['x-forwarded-host'] || req.headers.host || 'localhost:3000');
+  const proto = isRequestHttps(req) ? 'https' : 'http';
+  return `${proto}://${host}/api/auth/${provider}/callback`;
 }
 
 function resolveNaverCallbackUrl(req: express.Request, requestedOrigin?: unknown): string {
@@ -398,14 +445,12 @@ function resolveNaverCallbackUrl(req: express.Request, requestedOrigin?: unknown
     return null;
   };
 
-  // 1. Prefer the exact allowlisted origin the user is currently visiting from (supports both domains simultaneously)
   const fromClient = tryMatchOrigin(requestedOrigin);
   if (fromClient) return fromClient;
 
   const fromHeaderOrigin = tryMatchOrigin(req.headers.origin);
   if (fromHeaderOrigin) return fromHeaderOrigin;
 
-  // 2. Fallback to explicit env var, then APP_URL, then request host
   const explicit = (process.env.NAVER_CALLBACK_URL || '').trim();
   if (explicit) return explicit;
 
@@ -423,6 +468,20 @@ function resolveNaverCallbackUrl(req: express.Request, requestedOrigin?: unknown
   return `${proto}://${host}/auth/naver/callback`;
 }
 
+function getKakaoCredentials(): { clientId: string; clientSecret: string } | null {
+  const clientId = (process.env.KAKAO_CLIENT_ID || '').trim();
+  const clientSecret = (process.env.KAKAO_CLIENT_SECRET || '').trim();
+  if (!clientId || !clientSecret) return null;
+  return { clientId, clientSecret };
+}
+
+function getDiscordCredentials(): { clientId: string; clientSecret: string } | null {
+  const clientId = (process.env.DISCORD_CLIENT_ID || '').trim();
+  const clientSecret = (process.env.DISCORD_CLIENT_SECRET || '').trim();
+  if (!clientId || !clientSecret) return null;
+  return { clientId, clientSecret };
+}
+
 function getNaverCredentials(): { clientId: string; clientSecret: string } | null {
   const clientId = (process.env.NAVER_CLIENT_ID || '').trim();
   const clientSecret = (process.env.NAVER_CLIENT_SECRET || '').trim();
@@ -431,9 +490,12 @@ function getNaverCredentials(): { clientId: string; clientSecret: string } | nul
 }
 
 function toPublicNaverUser(row: NaverUserRow): PublicNaverUser {
+  let provider: 'naver' | 'kakao' | 'discord' = 'naver';
+  if (row.uid.startsWith('kakao_')) provider = 'kakao';
+  else if (row.uid.startsWith('discord_')) provider = 'discord';
   return {
     uid: row.uid,
-    provider: 'naver',
+    provider,
     naverId: row.naver_id,
     email: row.email,
     nickname: row.nickname,
@@ -531,7 +593,7 @@ function getAuthenticatedUid(req: express.Request): { uid: string; tokenHash: st
 
 export function getAuthenticatedNaverSession(
   req: express.Request,
-): { uid: string; email: string | null; nickname: string | null; provider: 'naver' } | null {
+): { uid: string; email: string | null; nickname: string | null; provider: 'naver' | 'kakao' | 'discord' } | null {
   const sess = getAuthenticatedUid(req);
   if (!sess) return null;
   const row = db
@@ -540,11 +602,14 @@ export function getAuthenticatedNaverSession(
     | { uid: string; email: string | null; nickname: string | null; game_nickname: string | null }
     | undefined;
   if (!row) return null;
+  let provider: 'naver' | 'kakao' | 'discord' = 'naver';
+  if (row.uid.startsWith('kakao_')) provider = 'kakao';
+  else if (row.uid.startsWith('discord_')) provider = 'discord';
   return {
     uid: row.uid,
     email: row.email,
     nickname: row.game_nickname || row.nickname || null,
-    provider: 'naver',
+    provider,
   };
 }
 
@@ -572,18 +637,27 @@ function escapeHtmlText(text: string): string {
 function renderPopupResultHtml(
   payload:
     | { type: 'NAVER_OAUTH_SUCCESS'; exchangeCode: string }
-    | { type: 'NAVER_OAUTH_ERROR'; error: string; message: string },
+    | { type: 'NAVER_OAUTH_ERROR'; error: string; message: string }
+    | { type: 'KAKAO_OAUTH_SUCCESS'; exchangeCode: string }
+    | { type: 'KAKAO_OAUTH_ERROR'; error: string; message: string }
+    | { type: 'DISCORD_OAUTH_SUCCESS'; exchangeCode: string }
+    | { type: 'DISCORD_OAUTH_ERROR'; error: string; message: string },
   headline: string,
   description: string,
   isError: boolean,
+  providerName = '소셜 로그인',
+  badgeText?: string,
+  badgeBg?: string,
 ): string {
   const payloadJson = safeJsonForHtml(payload);
+  const badgeLetter = badgeText || (isError ? '!' : '✓');
+  const badgeColor = badgeBg || (isError ? '#3b1515' : '#03C75A');
   return `<!DOCTYPE html>
 <html lang="ko">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Archepaw 네이버 로그인</title>
+  <title>Archepaw ${escapeHtmlText(providerName)}</title>
   <style>
     body {
       margin: 0;
@@ -601,7 +675,7 @@ function renderPopupResultHtml(
       max-width: 380px;
       width: 100%;
       background: #111927;
-      border: 1px solid ${isError ? 'rgba(239,68,68,0.45)' : 'rgba(3,199,90,0.45)'};
+      border: 1px solid ${isError ? 'rgba(239,68,68,0.45)' : 'rgba(56,189,248,0.45)'};
       border-radius: 16px;
       padding: 24px;
       text-align: center;
@@ -614,7 +688,7 @@ function renderPopupResultHtml(
       width: 44px;
       height: 44px;
       border-radius: 12px;
-      background: ${isError ? '#3b1515' : '#03C75A'};
+      background: ${badgeColor};
       color: #ffffff;
       font-weight: 900;
       font-size: 20px;
@@ -626,7 +700,7 @@ function renderPopupResultHtml(
       padding: 10px 18px;
       border: none;
       border-radius: 10px;
-      background: ${isError ? '#334155' : '#03C75A'};
+      background: ${isError ? '#334155' : '#0284c7'};
       color: #ffffff;
       font-weight: 700;
       font-size: 13px;
@@ -636,7 +710,7 @@ function renderPopupResultHtml(
 </head>
 <body>
   <div class="card">
-    <div class="badge">${isError ? '!' : 'N'}</div>
+    <div class="badge">${badgeLetter}</div>
     <h1>${escapeHtmlText(headline)}</h1>
     <p>${escapeHtmlText(description)}</p>
     <button type="button" onclick="window.close()">창 닫기</button>
@@ -644,13 +718,16 @@ function renderPopupResultHtml(
   <script>
     (function () {
       var data = ${payloadJson};
-      try {
-        if (typeof BroadcastChannel !== 'undefined') {
-          var ch = new BroadcastChannel('archepaw_naver_oauth');
-          ch.postMessage(data);
-          setTimeout(function () { try { ch.close(); } catch (e) {} }, 300);
-        }
-      } catch (e) {}
+      var channelNames = ['archepaw_naver_oauth', 'archepaw_social_oauth'];
+      channelNames.forEach(function(name) {
+        try {
+          if (typeof BroadcastChannel !== 'undefined') {
+            var ch = new BroadcastChannel(name);
+            ch.postMessage(data);
+            setTimeout(function () { try { ch.close(); } catch (e) {} }, 300);
+          }
+        } catch (e) {}
+      });
       try {
         if (window.opener && !window.opener.closed) {
           window.opener.postMessage(data, '*');
@@ -689,7 +766,166 @@ export function registerNaverAuthRoutes(app: express.Express): void {
     res.json({
       configured: Boolean(creds),
       callbackUrl: resolveNaverCallbackUrl(req),
-      supportedCallbackUrls: getSupportedNaverCallbackUrls(req),
+      supportedCallbackUrls: getSupportedNaverCallbackUrls(req, 'naver'),
+    });
+  });
+
+  app.get('/api/auth/kakao/config', (req, res) => {
+    const creds = getKakaoCredentials();
+    res.json({
+      configured: Boolean(creds),
+      callbackUrl: resolveOAuthCallbackUrl(req, 'kakao'),
+      supportedCallbackUrls: getSupportedNaverCallbackUrls(req, 'kakao'),
+    });
+  });
+
+  app.get('/api/auth/discord/config', (req, res) => {
+    const creds = getDiscordCredentials();
+    res.json({
+      configured: Boolean(creds),
+      callbackUrl: resolveOAuthCallbackUrl(req, 'discord'),
+      supportedCallbackUrls: getSupportedNaverCallbackUrls(req, 'discord'),
+    });
+  });
+
+  app.post('/api/auth/kakao/start', (req, res) => {
+    if (!verifyMutationCsrf(req)) {
+      res.status(403).json({ success: false, error: '허용되지 않은 요청 출처입니다.' });
+      return;
+    }
+    const grant = req.body?.turnstileGrant;
+    if (!verifyTurnstileGrant(grant)) {
+      res.status(403).json({
+        success: false,
+        error: 'Cloudflare 보안 인증이 만료되었거나 완료되지 않았습니다. 다시 인증해 주세요.',
+      });
+      return;
+    }
+    const creds = getKakaoCredentials();
+    if (!creds) {
+      res.status(503).json({
+        success: false,
+        error: '카카오 OAuth 서버 설정(KAKAO_CLIENT_ID, KAKAO_CLIENT_SECRET)이 아직 등록되지 않았습니다. AI Studio Secrets에 환경변수를 추가해 주세요.',
+      });
+      return;
+    }
+    purgeExpiredRecords();
+    const state = crypto.randomBytes(24).toString('base64url');
+    const pollId = crypto.randomBytes(20).toString('base64url');
+    const callbackUrl = resolveOAuthCallbackUrl(req, 'kakao', req.body?.clientOrigin);
+    const keepLoggedIn = req.body?.keepLoggedIn === false ? false : true;
+    const now = Date.now();
+
+    db.prepare(
+      'INSERT INTO oauth_states (state, redirect_uri, poll_id, keep_logged_in, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?)',
+    ).run(state, callbackUrl, pollId, keepLoggedIn ? 1 : 0, now, now + OAUTH_STATE_TTL_MS);
+
+    db.prepare(
+      'INSERT INTO oauth_polls (poll_id, status, expires_at) VALUES (?, ?, ?)',
+    ).run(pollId, 'pending', now + OAUTH_STATE_TTL_MS);
+
+    const params = new URLSearchParams({
+      response_type: 'code',
+      client_id: creds.clientId,
+      redirect_uri: callbackUrl,
+      state,
+    });
+
+    res.json({
+      success: true,
+      url: `https://kauth.kakao.com/oauth/authorize?${params.toString()}`,
+      callbackUrl,
+      pollId,
+    });
+  });
+
+  app.get(['/api/auth/kakao/poll', '/api/auth/discord/poll'], (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    purgeExpiredRecords();
+    const pollId = typeof req.query.pollId === 'string' ? req.query.pollId.trim() : '';
+    if (!pollId || pollId.length > 64) {
+      res.status(400).json({ status: 'invalid' });
+      return;
+    }
+    const row = db
+      .prepare('SELECT status, exchange_code, error_code, message, expires_at FROM oauth_polls WHERE poll_id = ?')
+      .get(pollId) as
+      | {
+          status: string;
+          exchange_code: string | null;
+          error_code: string | null;
+          message: string | null;
+          expires_at: number;
+        }
+      | undefined;
+    if (!row || row.expires_at <= Date.now()) {
+      db.prepare('DELETE FROM oauth_polls WHERE poll_id = ?').run(pollId);
+      res.json({ status: 'expired' });
+      return;
+    }
+    if (row.status === 'pending') {
+      res.json({ status: 'pending' });
+      return;
+    }
+    db.prepare('DELETE FROM oauth_polls WHERE poll_id = ?').run(pollId);
+    res.json({
+      status: row.status,
+      exchangeCode: row.exchange_code || undefined,
+      error: row.error_code || undefined,
+      message: row.message || undefined,
+    });
+  });
+
+  app.post('/api/auth/discord/start', (req, res) => {
+    if (!verifyMutationCsrf(req)) {
+      res.status(403).json({ success: false, error: '허용되지 않은 요청 출처입니다.' });
+      return;
+    }
+    const grant = req.body?.turnstileGrant;
+    if (!verifyTurnstileGrant(grant)) {
+      res.status(403).json({
+        success: false,
+        error: 'Cloudflare 보안 인증이 만료되었거나 완료되지 않았습니다. 다시 인증해 주세요.',
+      });
+      return;
+    }
+    const creds = getDiscordCredentials();
+    if (!creds) {
+      res.status(503).json({
+        success: false,
+        error: '디스코드 OAuth 서버 설정(DISCORD_CLIENT_ID, DISCORD_CLIENT_SECRET)이 아직 등록되지 않았습니다. AI Studio Secrets에 환경변수를 추가해 주세요.',
+      });
+      return;
+    }
+    purgeExpiredRecords();
+    const state = crypto.randomBytes(24).toString('base64url');
+    const pollId = crypto.randomBytes(20).toString('base64url');
+    const callbackUrl = resolveOAuthCallbackUrl(req, 'discord', req.body?.clientOrigin);
+    const keepLoggedIn = req.body?.keepLoggedIn === false ? false : true;
+    const now = Date.now();
+
+    db.prepare(
+      'INSERT INTO oauth_states (state, redirect_uri, poll_id, keep_logged_in, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?)',
+    ).run(state, callbackUrl, pollId, keepLoggedIn ? 1 : 0, now, now + OAUTH_STATE_TTL_MS);
+
+    db.prepare(
+      'INSERT INTO oauth_polls (poll_id, status, expires_at) VALUES (?, ?, ?)',
+    ).run(pollId, 'pending', now + OAUTH_STATE_TTL_MS);
+
+    const params = new URLSearchParams({
+      response_type: 'code',
+      client_id: creds.clientId,
+      redirect_uri: callbackUrl,
+      scope: 'identify email',
+      state,
+      prompt: 'consent',
+    });
+
+    res.json({
+      success: true,
+      url: `https://discord.com/oauth2/authorize?${params.toString()}`,
+      callbackUrl,
+      pollId,
     });
   });
 
@@ -1065,12 +1301,586 @@ export function registerNaverAuthRoutes(app: express.Express): void {
     }
   };
 
-  app.get(['/auth/naver/callback', '/auth/naver/callback/'], (req, res) => {
+  const handleKakaoCallback = async (req: express.Request, res: express.Response) => {
+    res.setHeader('Cache-Control', 'no-store');
+    purgeExpiredRecords();
+
+    const code = typeof req.query.code === 'string' ? req.query.code.trim() : '';
+    const state = typeof req.query.state === 'string' ? req.query.state.trim() : '';
+    const errParam = typeof req.query.error === 'string' ? req.query.error.trim() : '';
+    const errDesc = typeof req.query.error_description === 'string' ? req.query.error_description.trim() : '';
+
+    const updatePollError = (pollId: string | null | undefined, errorCode: string, message: string) => {
+      if (!pollId) return;
+      db.prepare(
+        'UPDATE oauth_polls SET status = ?, error_code = ?, message = ?, expires_at = ? WHERE poll_id = ?',
+      ).run('error', errorCode, message, Date.now() + OAUTH_EXCHANGE_TTL_MS, pollId);
+    };
+
+    if (errParam) {
+      if (state) {
+        const errStateRow = db
+          .prepare('SELECT poll_id FROM oauth_states WHERE state = ?')
+          .get(state) as { poll_id: string | null } | undefined;
+        db.prepare('DELETE FROM oauth_states WHERE state = ?').run(state);
+        const cancelMsg = errParam === 'access_denied' ? '카카오 로그인 동의가 취소되었습니다.' : `카카오 로그인 오류: ${errDesc || errParam}`;
+        updatePollError(errStateRow?.poll_id, errParam, cancelMsg);
+      }
+      const msg = errParam === 'access_denied' ? '카카오 로그인 동의가 취소되었습니다.' : `카카오 로그인 오류: ${errDesc || errParam}`;
+      res.status(400).send(
+        renderPopupResultHtml(
+          { type: 'KAKAO_OAUTH_ERROR', error: errParam, message: msg },
+          '카카오 로그인 취소 또는 오류',
+          msg,
+          true,
+          '카카오 로그인',
+          'K',
+          '#FEE500',
+        ),
+      );
+      return;
+    }
+
+    if (!code || !state) {
+      const msg = '카카오 인증 코드 또는 보안 상태(state) 값이 누락되었습니다.';
+      res.status(400).send(
+        renderPopupResultHtml(
+          { type: 'KAKAO_OAUTH_ERROR', error: 'invalid_request', message: msg },
+          '잘못된 인증 요청',
+          msg,
+          true,
+          '카카오 로그인',
+          'K',
+          '#FEE500',
+        ),
+      );
+      return;
+    }
+
+    const stateRow = db
+      .prepare('SELECT state, redirect_uri, poll_id, keep_logged_in, expires_at FROM oauth_states WHERE state = ?')
+      .get(state) as
+      | { state: string; redirect_uri: string; poll_id: string | null; keep_logged_in: number; expires_at: number }
+      | undefined;
+    db.prepare('DELETE FROM oauth_states WHERE state = ?').run(state);
+
+    if (!stateRow || stateRow.expires_at <= Date.now()) {
+      const msg = '로그인 세션 유효 시간이 초과되었습니다. 다시 시도해 주세요.';
+      updatePollError(stateRow?.poll_id, 'expired_state', msg);
+      res.status(400).send(
+        renderPopupResultHtml(
+          { type: 'KAKAO_OAUTH_ERROR', error: 'expired_state', message: msg },
+          '세션 만료',
+          msg,
+          true,
+          '카카오 로그인',
+          'K',
+          '#FEE500',
+        ),
+      );
+      return;
+    }
+
+    const creds = getKakaoCredentials();
+    if (!creds) {
+      const msg = '카카오 OAuth 서버 설정이 누락되었습니다.';
+      updatePollError(stateRow.poll_id, 'missing_creds', msg);
+      res.status(503).send(
+        renderPopupResultHtml(
+          { type: 'KAKAO_OAUTH_ERROR', error: 'missing_creds', message: msg },
+          '서버 설정 오류',
+          msg,
+          true,
+          '카카오 로그인',
+          'K',
+          '#FEE500',
+        ),
+      );
+      return;
+    }
+
+    try {
+      const tokenBody = new URLSearchParams({
+        grant_type: 'authorization_code',
+        client_id: creds.clientId,
+        client_secret: creds.clientSecret,
+        redirect_uri: stateRow.redirect_uri,
+        code,
+      });
+
+      const tokenRes = await fetch('https://kauth.kakao.com/oauth/token', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded;charset=utf-8' },
+        body: tokenBody.toString(),
+      });
+
+      const tokenData = (await tokenRes.json().catch(() => ({}))) as {
+        access_token?: string;
+        refresh_token?: string;
+        expires_in?: number;
+        error?: string;
+        error_description?: string;
+      };
+
+      if (!tokenRes.ok || !tokenData.access_token) {
+        console.error('[Kakao Token Error]', tokenRes.status, tokenData.error || tokenData.error_description);
+        const msg = '카카오 인증 토큰 교환에 실패했습니다. 잠시 후 다시 시도해 주세요.';
+        updatePollError(stateRow.poll_id, tokenData.error || 'token_error', msg);
+        res.status(502).send(
+          renderPopupResultHtml(
+            { type: 'KAKAO_OAUTH_ERROR', error: tokenData.error || 'token_error', message: msg },
+            '카카오 토큰 교환 실패',
+            msg,
+            true,
+            '카카오 로그인',
+            'K',
+            '#FEE500',
+          ),
+        );
+        return;
+      }
+
+      const profileRes = await fetch('https://kapi.kakao.com/v2/user/me', {
+        headers: {
+          Authorization: `Bearer ${tokenData.access_token}`,
+          'Content-Type': 'application/x-www-form-urlencoded;charset=utf-8',
+        },
+      });
+      const profileJson = (await profileRes.json().catch(() => ({}))) as {
+        id?: number | string;
+        kakao_account?: {
+          email?: string;
+          profile?: {
+            nickname?: string;
+            profile_image_url?: string;
+          };
+        };
+      };
+
+      const kakaoId = profileJson?.id ? String(profileJson.id).trim() : '';
+      if (!profileRes.ok || !kakaoId) {
+        console.error('[Kakao Profile Error]', profileRes.status);
+        const msg = '카카오 사용자 프로필 정보를 불러오지 못했습니다.';
+        updatePollError(stateRow.poll_id, 'profile_error', msg);
+        res.status(502).send(
+          renderPopupResultHtml(
+            { type: 'KAKAO_OAUTH_ERROR', error: 'profile_error', message: msg },
+            '프로필 조회 실패',
+            msg,
+            true,
+            '카카오 로그인',
+            'K',
+            '#FEE500',
+          ),
+        );
+        return;
+      }
+
+      const consentedEmail = sanitizeConsentText(profileJson.kakao_account?.email, 120);
+      const consentedNickname = sanitizeConsentText(profileJson.kakao_account?.profile?.nickname, 32);
+      const consentedPhoto = sanitizeSafeHttpsImageUrl(profileJson.kakao_account?.profile?.profile_image_url);
+
+      const now = Date.now();
+      const expiresSec = typeof tokenData.expires_in === 'number' ? tokenData.expires_in : 3600;
+      const tokenExpiresAt = now + (Number.isFinite(expiresSec) ? expiresSec : 3600) * 1000;
+      const accessTokenEnc = encryptSecret(tokenData.access_token);
+      const refreshTokenEnc = tokenData.refresh_token ? encryptSecret(tokenData.refresh_token) : null;
+
+      const socialId = `kakao:${kakaoId}`;
+      const existing = db
+        .prepare('SELECT uid FROM naver_users WHERE naver_id = ?')
+        .get(socialId) as { uid: string } | undefined;
+
+      const uid = existing?.uid || `kakao_${crypto.createHash('sha256').update(socialId).digest('hex').slice(0, 24)}`;
+
+      if (existing) {
+        db.prepare(
+          `UPDATE naver_users
+           SET email = ?, nickname = ?, profile_image = ?,
+               access_token_enc = ?, refresh_token_enc = COALESCE(?, refresh_token_enc),
+               token_expires_at = ?, last_login_at = ?
+           WHERE naver_id = ?`,
+        ).run(
+          consentedEmail,
+          consentedNickname,
+          consentedPhoto,
+          accessTokenEnc,
+          refreshTokenEnc,
+          tokenExpiresAt,
+          now,
+          socialId,
+        );
+      } else {
+        db.prepare(
+          `INSERT INTO naver_users (
+             uid, naver_id, email, nickname, profile_image,
+             access_token_enc, refresh_token_enc, token_expires_at,
+             created_at, last_login_at
+           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        ).run(
+          uid,
+          socialId,
+          consentedEmail,
+          consentedNickname,
+          consentedPhoto,
+          accessTokenEnc,
+          refreshTokenEnc,
+          tokenExpiresAt,
+          now,
+          now,
+        );
+      }
+
+      const keepLoggedIn = stateRow.keep_logged_in !== 0;
+      const sessionToken = crypto.randomBytes(32).toString('hex');
+      const tokenHash = hashToken(sessionToken);
+      const sessionExpiry = keepLoggedIn ? now + SESSION_TTL_MS : now + 12 * 60 * 60 * 1000;
+      db.prepare(
+        'INSERT INTO auth_sessions (token_hash, uid, provider, keep_logged_in, created_at, expires_at, last_seen_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
+      ).run(tokenHash, uid, 'kakao', keepLoggedIn ? 1 : 0, now, sessionExpiry, now);
+
+      const exchangeCode = crypto.randomBytes(24).toString('base64url');
+      db.prepare(
+        'INSERT INTO oauth_exchanges (code, session_token, uid, expires_at) VALUES (?, ?, ?, ?)',
+      ).run(exchangeCode, sessionToken, uid, now + OAUTH_EXCHANGE_TTL_MS);
+
+      if (stateRow.poll_id) {
+        db.prepare(
+          'UPDATE oauth_polls SET status = ?, exchange_code = ?, expires_at = ? WHERE poll_id = ?',
+        ).run('success', exchangeCode, now + OAUTH_EXCHANGE_TTL_MS, stateRow.poll_id);
+      }
+
+      res.setHeader(
+        'Set-Cookie',
+        buildSessionCookieHeader(req, sessionToken, Math.floor(SESSION_TTL_MS / 1000), keepLoggedIn),
+      );
+
+      const displayName = consentedNickname || consentedEmail || '카카오 회원';
+      res.status(200).send(
+        renderPopupResultHtml(
+          { type: 'KAKAO_OAUTH_SUCCESS', exchangeCode },
+          '카카오 로그인 완료!',
+          `${displayName}님, 아키포우에 안전하게 연결되었습니다. 잠시 후 창이 닫힙니다.`,
+          false,
+          '카카오 로그인',
+          'K',
+          '#FEE500',
+        ),
+      );
+    } catch (err: unknown) {
+      console.error('[Kakao Callback Fatal Error]', err);
+      const msg = '카카오 로그인 처리 중 서버 내부 오류가 발생했습니다.';
+      updatePollError(stateRow.poll_id, 'internal_error', msg);
+      res.status(500).send(
+        renderPopupResultHtml(
+          { type: 'KAKAO_OAUTH_ERROR', error: 'internal_error', message: msg },
+          '서버 내부 오류',
+          msg,
+          true,
+          '카카오 로그인',
+          'K',
+          '#FEE500',
+        ),
+      );
+    }
+  };
+
+  const handleDiscordCallback = async (req: express.Request, res: express.Response) => {
+    res.setHeader('Cache-Control', 'no-store');
+    purgeExpiredRecords();
+
+    const code = typeof req.query.code === 'string' ? req.query.code.trim() : '';
+    const state = typeof req.query.state === 'string' ? req.query.state.trim() : '';
+    const errParam = typeof req.query.error === 'string' ? req.query.error.trim() : '';
+    const errDesc = typeof req.query.error_description === 'string' ? req.query.error_description.trim() : '';
+
+    const updatePollError = (pollId: string | null | undefined, errorCode: string, message: string) => {
+      if (!pollId) return;
+      db.prepare(
+        'UPDATE oauth_polls SET status = ?, error_code = ?, message = ?, expires_at = ? WHERE poll_id = ?',
+      ).run('error', errorCode, message, Date.now() + OAUTH_EXCHANGE_TTL_MS, pollId);
+    };
+
+    if (errParam) {
+      if (state) {
+        const errStateRow = db
+          .prepare('SELECT poll_id FROM oauth_states WHERE state = ?')
+          .get(state) as { poll_id: string | null } | undefined;
+        db.prepare('DELETE FROM oauth_states WHERE state = ?').run(state);
+        const cancelMsg = errParam === 'access_denied' ? '디스코드 로그인 동의가 취소되었습니다.' : `디스코드 로그인 오류: ${errDesc || errParam}`;
+        updatePollError(errStateRow?.poll_id, errParam, cancelMsg);
+      }
+      const msg = errParam === 'access_denied' ? '디스코드 로그인 동의가 취소되었습니다.' : `디스코드 로그인 오류: ${errDesc || errParam}`;
+      res.status(400).send(
+        renderPopupResultHtml(
+          { type: 'DISCORD_OAUTH_ERROR', error: errParam, message: msg },
+          '디스코드 로그인 취소 또는 오류',
+          msg,
+          true,
+          '디스코드 로그인',
+          'D',
+          '#5865F2',
+        ),
+      );
+      return;
+    }
+
+    if (!code || !state) {
+      const msg = '디스코드 인증 코드 또는 보안 상태(state) 값이 누락되었습니다.';
+      res.status(400).send(
+        renderPopupResultHtml(
+          { type: 'DISCORD_OAUTH_ERROR', error: 'invalid_request', message: msg },
+          '잘못된 인증 요청',
+          msg,
+          true,
+          '디스코드 로그인',
+          'D',
+          '#5865F2',
+        ),
+      );
+      return;
+    }
+
+    const stateRow = db
+      .prepare('SELECT state, redirect_uri, poll_id, keep_logged_in, expires_at FROM oauth_states WHERE state = ?')
+      .get(state) as
+      | { state: string; redirect_uri: string; poll_id: string | null; keep_logged_in: number; expires_at: number }
+      | undefined;
+    db.prepare('DELETE FROM oauth_states WHERE state = ?').run(state);
+
+    if (!stateRow || stateRow.expires_at <= Date.now()) {
+      const msg = '로그인 세션 유효 시간이 초과되었습니다. 다시 시도해 주세요.';
+      updatePollError(stateRow?.poll_id, 'expired_state', msg);
+      res.status(400).send(
+        renderPopupResultHtml(
+          { type: 'DISCORD_OAUTH_ERROR', error: 'expired_state', message: msg },
+          '세션 만료',
+          msg,
+          true,
+          '디스코드 로그인',
+          'D',
+          '#5865F2',
+        ),
+      );
+      return;
+    }
+
+    const creds = getDiscordCredentials();
+    if (!creds) {
+      const msg = '디스코드 OAuth 서버 설정이 누락되었습니다.';
+      updatePollError(stateRow.poll_id, 'missing_creds', msg);
+      res.status(503).send(
+        renderPopupResultHtml(
+          { type: 'DISCORD_OAUTH_ERROR', error: 'missing_creds', message: msg },
+          '서버 설정 오류',
+          msg,
+          true,
+          '디스코드 로그인',
+          'D',
+          '#5865F2',
+        ),
+      );
+      return;
+    }
+
+    try {
+      const tokenBody = new URLSearchParams({
+        grant_type: 'authorization_code',
+        client_id: creds.clientId,
+        client_secret: creds.clientSecret,
+        redirect_uri: stateRow.redirect_uri,
+        code,
+      });
+
+      const tokenRes = await fetch('https://discord.com/api/oauth2/token', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: tokenBody.toString(),
+      });
+
+      const tokenData = (await tokenRes.json().catch(() => ({}))) as {
+        access_token?: string;
+        refresh_token?: string;
+        expires_in?: number;
+        error?: string;
+        error_description?: string;
+      };
+
+      if (!tokenRes.ok || !tokenData.access_token) {
+        console.error('[Discord Token Error]', tokenRes.status, tokenData.error || tokenData.error_description);
+        const msg = '디스코드 인증 토큰 교환에 실패했습니다. 잠시 후 다시 시도해 주세요.';
+        updatePollError(stateRow.poll_id, tokenData.error || 'token_error', msg);
+        res.status(502).send(
+          renderPopupResultHtml(
+            { type: 'DISCORD_OAUTH_ERROR', error: tokenData.error || 'token_error', message: msg },
+            '디스코드 토큰 교환 실패',
+            msg,
+            true,
+            '디스코드 로그인',
+            'D',
+            '#5865F2',
+          ),
+        );
+        return;
+      }
+
+      const profileRes = await fetch('https://discord.com/api/users/@me', {
+        headers: { Authorization: `Bearer ${tokenData.access_token}` },
+      });
+      const profileJson = (await profileRes.json().catch(() => ({}))) as {
+        id?: string;
+        username?: string;
+        global_name?: string;
+        email?: string;
+        avatar?: string;
+      };
+
+      const discordId = profileJson?.id ? String(profileJson.id).trim() : '';
+      if (!profileRes.ok || !discordId) {
+        console.error('[Discord Profile Error]', profileRes.status);
+        const msg = '디스코드 사용자 프로필 정보를 불러오지 못했습니다.';
+        updatePollError(stateRow.poll_id, 'profile_error', msg);
+        res.status(502).send(
+          renderPopupResultHtml(
+            { type: 'DISCORD_OAUTH_ERROR', error: 'profile_error', message: msg },
+            '프로필 조회 실패',
+            msg,
+            true,
+            '디스코드 로그인',
+            'D',
+            '#5865F2',
+          ),
+        );
+        return;
+      }
+
+      const consentedEmail = sanitizeConsentText(profileJson.email, 120);
+      const consentedNickname = sanitizeConsentText(profileJson.global_name || profileJson.username, 32);
+      let photoUrl: string | null = null;
+      if (profileJson.avatar) {
+        photoUrl = `https://cdn.discordapp.com/avatars/${discordId}/${profileJson.avatar}.png`;
+      }
+      const consentedPhoto = sanitizeSafeHttpsImageUrl(photoUrl);
+
+      const now = Date.now();
+      const expiresSec = typeof tokenData.expires_in === 'number' ? tokenData.expires_in : 604800;
+      const tokenExpiresAt = now + (Number.isFinite(expiresSec) ? expiresSec : 604800) * 1000;
+      const accessTokenEnc = encryptSecret(tokenData.access_token);
+      const refreshTokenEnc = tokenData.refresh_token ? encryptSecret(tokenData.refresh_token) : null;
+
+      const socialId = `discord:${discordId}`;
+      const existing = db
+        .prepare('SELECT uid FROM naver_users WHERE naver_id = ?')
+        .get(socialId) as { uid: string } | undefined;
+
+      const uid = existing?.uid || `discord_${crypto.createHash('sha256').update(socialId).digest('hex').slice(0, 24)}`;
+
+      if (existing) {
+        db.prepare(
+          `UPDATE naver_users
+           SET email = ?, nickname = ?, profile_image = ?,
+               access_token_enc = ?, refresh_token_enc = COALESCE(?, refresh_token_enc),
+               token_expires_at = ?, last_login_at = ?
+           WHERE naver_id = ?`,
+        ).run(
+          consentedEmail,
+          consentedNickname,
+          consentedPhoto,
+          accessTokenEnc,
+          refreshTokenEnc,
+          tokenExpiresAt,
+          now,
+          socialId,
+        );
+      } else {
+        db.prepare(
+          `INSERT INTO naver_users (
+             uid, naver_id, email, nickname, profile_image,
+             access_token_enc, refresh_token_enc, token_expires_at,
+             created_at, last_login_at
+           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        ).run(
+          uid,
+          socialId,
+          consentedEmail,
+          consentedNickname,
+          consentedPhoto,
+          accessTokenEnc,
+          refreshTokenEnc,
+          tokenExpiresAt,
+          now,
+          now,
+        );
+      }
+
+      const keepLoggedIn = stateRow.keep_logged_in !== 0;
+      const sessionToken = crypto.randomBytes(32).toString('hex');
+      const tokenHash = hashToken(sessionToken);
+      const sessionExpiry = keepLoggedIn ? now + SESSION_TTL_MS : now + 12 * 60 * 60 * 1000;
+      db.prepare(
+        'INSERT INTO auth_sessions (token_hash, uid, provider, keep_logged_in, created_at, expires_at, last_seen_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
+      ).run(tokenHash, uid, 'discord', keepLoggedIn ? 1 : 0, now, sessionExpiry, now);
+
+      const exchangeCode = crypto.randomBytes(24).toString('base64url');
+      db.prepare(
+        'INSERT INTO oauth_exchanges (code, session_token, uid, expires_at) VALUES (?, ?, ?, ?)',
+      ).run(exchangeCode, sessionToken, uid, now + OAUTH_EXCHANGE_TTL_MS);
+
+      if (stateRow.poll_id) {
+        db.prepare(
+          'UPDATE oauth_polls SET status = ?, exchange_code = ?, expires_at = ? WHERE poll_id = ?',
+        ).run('success', exchangeCode, now + OAUTH_EXCHANGE_TTL_MS, stateRow.poll_id);
+      }
+
+      res.setHeader(
+        'Set-Cookie',
+        buildSessionCookieHeader(req, sessionToken, Math.floor(SESSION_TTL_MS / 1000), keepLoggedIn),
+      );
+
+      const displayName = consentedNickname || consentedEmail || '디스코드 회원';
+      res.status(200).send(
+        renderPopupResultHtml(
+          { type: 'DISCORD_OAUTH_SUCCESS', exchangeCode },
+          '디스코드 로그인 완료!',
+          `${displayName}님, 아키포우에 안전하게 연결되었습니다. 잠시 후 창이 닫힙니다.`,
+          false,
+          '디스코드 로그인',
+          'D',
+          '#5865F2',
+        ),
+      );
+    } catch (err: unknown) {
+      console.error('[Discord Callback Fatal Error]', err);
+      const msg = '디스코드 로그인 처리 중 서버 내부 오류가 발생했습니다.';
+      updatePollError(stateRow.poll_id, 'internal_error', msg);
+      res.status(500).send(
+        renderPopupResultHtml(
+          { type: 'DISCORD_OAUTH_ERROR', error: 'internal_error', message: msg },
+          '서버 내부 오류',
+          msg,
+          true,
+          '디스코드 로그인',
+          'D',
+          '#5865F2',
+        ),
+      );
+    }
+  };
+
+  app.get(['/auth/naver/callback', '/auth/naver/callback/', '/api/auth/naver/callback'], (req, res) => {
     void handleNaverCallback(req, res);
   });
 
+  app.get(['/api/auth/kakao/callback', '/auth/kakao/callback', '/auth/kakao/callback/'], (req, res) => {
+    void handleKakaoCallback(req, res);
+  });
+
+  app.get(['/api/auth/discord/callback', '/auth/discord/callback', '/auth/discord/callback/'], (req, res) => {
+    void handleDiscordCallback(req, res);
+  });
+
   // Exchanges single-use popup code inside the app/iframe context so the Partitioned HttpOnly cookie is stored in-frame
-  app.post('/api/auth/naver/exchange', (req, res) => {
+  app.post(['/api/auth/naver/exchange', '/api/auth/kakao/exchange', '/api/auth/discord/exchange'], (req, res) => {
     if (!verifyMutationCsrf(req)) {
       res.status(403).json({ success: false, error: '허용되지 않은 요청 출처입니다.' });
       return;
@@ -1114,7 +1924,7 @@ export function registerNaverAuthRoutes(app: express.Express): void {
   });
 
   // Update keep-logged-in persistence on an active Naver session
-  app.post('/api/auth/naver/session-persistence', (req, res) => {
+  app.post(['/api/auth/naver/session-persistence', '/api/auth/kakao/session-persistence', '/api/auth/discord/session-persistence'], (req, res) => {
     if (!verifyMutationCsrf(req)) {
       res.status(403).json({ success: false, error: '허용되지 않은 요청 출처입니다.' });
       return;
@@ -1160,7 +1970,7 @@ export function registerNaverAuthRoutes(app: express.Express): void {
   });
 
   // Secure Logout (destroys server session + clears HttpOnly cookie)
-  app.post('/api/auth/naver/logout', async (req, res) => {
+  app.post(['/api/auth/naver/logout', '/api/auth/kakao/logout', '/api/auth/discord/logout'], async (req, res) => {
     if (!verifyMutationCsrf(req)) {
       res.status(403).json({ success: false, error: '허용되지 않은 요청 출처입니다.' });
       return;
@@ -1200,7 +2010,7 @@ export function registerNaverAuthRoutes(app: express.Express): void {
   });
 
   // Persist Archepaw in-game profile per Naver UID
-  app.post('/api/auth/naver/profile', (req, res) => {
+  app.post(['/api/auth/naver/profile', '/api/auth/kakao/profile', '/api/auth/discord/profile'], (req, res) => {
     if (!verifyMutationCsrf(req)) {
       res.status(403).json({ success: false, error: '허용되지 않은 요청 출처입니다.' });
       return;
@@ -1228,7 +2038,7 @@ export function registerNaverAuthRoutes(app: express.Express): void {
   });
 
   // Persist Naver user's saved servers
-  app.post('/api/auth/naver/servers', (req, res) => {
+  app.post(['/api/auth/naver/servers', '/api/auth/kakao/servers', '/api/auth/discord/servers'], (req, res) => {
     if (!verifyMutationCsrf(req)) {
       res.status(403).json({ success: false, error: '허용되지 않은 요청 출처입니다.' });
       return;
@@ -1259,7 +2069,7 @@ export function registerNaverAuthRoutes(app: express.Express): void {
     res.json({ success: true });
   });
 
-  app.delete('/api/auth/naver/servers/:id', (req, res) => {
+  app.delete(['/api/auth/naver/servers/:id', '/api/auth/kakao/servers/:id', '/api/auth/discord/servers/:id'], (req, res) => {
     if (!verifyMutationCsrf(req)) {
       res.status(403).json({ success: false, error: '허용되지 않은 요청 출처입니다.' });
       return;
@@ -1278,7 +2088,7 @@ export function registerNaverAuthRoutes(app: express.Express): void {
     res.json({ success: true });
   });
 
-  app.post('/api/auth/naver/history', (req, res) => {
+  app.post(['/api/auth/naver/history', '/api/auth/kakao/history', '/api/auth/discord/history'], (req, res) => {
     if (!verifyMutationCsrf(req)) {
       res.status(403).json({ success: false, error: '허용되지 않은 요청 출처입니다.' });
       return;
@@ -1313,7 +2123,7 @@ export function registerNaverAuthRoutes(app: express.Express): void {
     res.json({ success: true });
   });
 
-  app.delete('/api/auth/naver/history/:id', (req, res) => {
+  app.delete(['/api/auth/naver/history/:id', '/api/auth/kakao/history/:id', '/api/auth/discord/history/:id'], (req, res) => {
     if (!verifyMutationCsrf(req)) {
       res.status(403).json({ success: false, error: '허용되지 않은 요청 출처입니다.' });
       return;

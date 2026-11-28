@@ -203,13 +203,13 @@ function initArchiTalkSchema(): void {
 
 async function resolveStrictAuthenticatedUser(
   req: express.Request | http.IncomingMessage,
-): Promise<{ playerKey: string; provider: 'naver' | 'firebase'; fallbackNickname: string } | null> {
-  const naverSess = getAuthenticatedNaverSession(req as express.Request);
-  if (naverSess) {
+): Promise<{ playerKey: string; provider: 'naver' | 'kakao' | 'discord' | 'firebase'; fallbackNickname: string } | null> {
+  const socialSess = getAuthenticatedNaverSession(req as express.Request);
+  if (socialSess) {
     return {
-      playerKey: `naver:${naverSess.uid}`,
-      provider: 'naver',
-      fallbackNickname: naverSess.nickname || '모험가',
+      playerKey: `${socialSess.provider}:${socialSess.uid}`,
+      provider: socialSess.provider,
+      fallbackNickname: socialSess.nickname || '모험가',
     };
   }
 

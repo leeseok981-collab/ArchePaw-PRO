@@ -11,7 +11,7 @@ import {
 const ONLINE_THRESHOLD_MS = 45_000;
 const ROOM_ID_RE = /^[a-zA-Z0-9_-]{3,28}$/;
 const GUEST_KEY_RE = /^guest:[a-zA-Z0-9_-]{8,48}$/;
-const ACCOUNT_KEY_RE = /^(fb|naver):[a-zA-Z0-9_-]{4,64}$/;
+const ACCOUNT_KEY_RE = /^(fb|naver|kakao|discord):[a-zA-Z0-9_-]{4,64}$/;
 const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 
 function initFriendsSchema(): void {
@@ -79,10 +79,10 @@ function sanitizeAvatarData(raw: unknown): string | null {
 
 async function resolveCallerPlayerKey(
   req: express.Request,
-): Promise<{ playerKey: string; provider: 'naver' | 'firebase' | 'guest' } | null> {
-  const naverSess = getAuthenticatedNaverSession(req);
-  if (naverSess) {
-    return { playerKey: `naver:${naverSess.uid}`, provider: 'naver' };
+): Promise<{ playerKey: string; provider: 'naver' | 'kakao' | 'discord' | 'firebase' | 'guest' } | null> {
+  const socialSess = getAuthenticatedNaverSession(req);
+  if (socialSess) {
+    return { playerKey: `${socialSess.provider}:${socialSess.uid}`, provider: socialSess.provider };
   }
 
   const authHeader = String(req.headers.authorization || '');

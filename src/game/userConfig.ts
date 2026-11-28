@@ -26,7 +26,7 @@ export interface GameSettings {
   language: AppLanguage;
 }
 
-export type AvatarKind = 'none' | 'preset' | 'google' | 'naver' | 'upload';
+export type AvatarKind = 'none' | 'preset' | 'google' | 'naver' | 'kakao' | 'discord' | 'upload';
 
 export interface UserProfile {
   nickname: string;

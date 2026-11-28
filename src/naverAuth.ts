@@ -3,7 +3,7 @@ import { tx } from './i18n';
 
 export interface NaverAuthUser {
   uid: string;
-  provider: 'naver';
+  provider: 'naver' | 'kakao' | 'discord';
   naverId: string;
   email: string | null;
   nickname: string | null;
