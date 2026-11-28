@@ -1444,10 +1444,12 @@ export function registerNaverAuthRoutes(app: express.Express): void {
       const tokenBody = new URLSearchParams({
         grant_type: 'authorization_code',
         client_id: creds.clientId,
-        client_secret: creds.clientSecret,
         redirect_uri: stateRow.redirect_uri,
         code,
       });
+      if (creds.clientSecret) {
+        tokenBody.set('client_secret', creds.clientSecret);
+      }
 
       const tokenRes = await fetch('https://kauth.kakao.com/oauth/token', {
         method: 'POST',
@@ -1455,23 +1457,42 @@ export function registerNaverAuthRoutes(app: express.Express): void {
         body: tokenBody.toString(),
       });
 
-      const tokenData = (await tokenRes.json().catch(() => ({}))) as {
+      const tokenRawText = await tokenRes.text().catch(() => '');
+      let tokenData: {
         access_token?: string;
         refresh_token?: string;
         expires_in?: number;
         error?: string;
         error_description?: string;
-      };
+        error_code?: string;
+      } = {};
+
+      try {
+        if (tokenRawText) {
+          tokenData = JSON.parse(tokenRawText);
+        }
+      } catch {
+        // ignore parse error
+      }
 
       if (!tokenRes.ok || !tokenData.access_token) {
-        console.error('[Kakao Token Error]', tokenRes.status, tokenData.error || tokenData.error_description);
-        const msg = '카카오 인증 토큰 교환에 실패했습니다. 잠시 후 다시 시도해 주세요.';
-        updatePollError(stateRow.poll_id, tokenData.error || 'token_error', msg);
+        const errCode = tokenData.error_code || tokenData.error || 'token_error';
+        const errDesc = tokenData.error_description || (tokenRes.status ? `HTTP ${tokenRes.status}` : 'Unknown');
+        // Secure server logging: NEVER log access_token, client_secret, or auth code
+        console.error('[Kakao Token Error]', tokenRes.status, `code=${errCode}`, `desc=${errDesc}`);
+        const userMsg = errCode === 'KOE303'
+          ? '카카오 Redirect URI 불일치(KOE303)로 토큰 교환에 실패했습니다. 카카오 개발자 콘솔의 Redirect URI를 확인해 주세요.'
+          : errCode === 'KOE010'
+            ? '카카오 Client Secret 인증 실패(KOE010)입니다. AI Studio Secrets의 KAKAO_CLIENT_SECRET을 확인해 주세요.'
+            : errCode === 'KOE320'
+              ? '카카오 인가 코드가 만료되었거나 이미 사용되었습니다(KOE320). 다시 로그인해 주세요.'
+              : `카카오 인증 토큰 교환에 실패했습니다. (${errCode}: ${errDesc})`;
+        updatePollError(stateRow.poll_id, errCode, userMsg);
         res.status(502).send(
           renderPopupResultHtml(
-            { type: 'KAKAO_OAUTH_ERROR', error: tokenData.error || 'token_error', message: msg },
+            { type: 'KAKAO_OAUTH_ERROR', error: errCode, message: userMsg },
             '카카오 토큰 교환 실패',
-            msg,
+            userMsg,
             true,
             '카카오 로그인',
             'K',
