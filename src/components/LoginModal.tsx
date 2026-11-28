@@ -929,90 +929,75 @@ export const LoginModal: React.FC<LoginModalProps> = ({
                 <div className="flex-grow border-t border-white/10" />
               </div>
 
-              {/* Social Login Buttons: Row 1 [Google / Naver], Row 2 [Kakao / Discord] */}
-              <div className="grid grid-cols-2 gap-2.5">
-                <button
-                  type="button"
-                  onClick={handleGoogleClick}
-                  disabled={actionsBlocked}
-                  className={`w-full h-10 py-2.5 px-3 rounded-xl font-bold text-xs flex items-center justify-center gap-2 transition-colors shadow whitespace-nowrap ${
-                    actionsBlocked
-                      ? 'bg-[#1e293b] text-[#64748b] cursor-not-allowed'
-                      : 'bg-white hover:bg-slate-100 text-slate-800 cursor-pointer'
-                  }`}
-                >
-                  <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
-                    <path
-                      fill="#4285F4"
-                      d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.66-5.17 3.66-9.17z"
-                    />
-                    <path
-                      fill="#34A853"
-                      d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.1-6.72-4.93H1.19v3.15C3.17 21.3 7.21 24 12 24z"
-                    />
-                    <path
-                      fill="#FBBC05"
-                      d="M5.28 14.27c-.25-.72-.38-1.5-.38-2.27s.13-1.55.38-2.27V6.58H1.19C.43 8.12 0 9.87 0 12s.43 3.88 1.19 5.42l4.09-3.15z"
-                    />
-                    <path
-                      fill="#EA4335"
-                      d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.21 0 3.17 2.7 1.19 6.58l4.09 3.15c.95-2.83 3.6-4.98 6.72-4.98z"
-                    />
-                  </svg>
-                  <span>구글 로그인</span>
-                </button>
+              {/* Social Login Buttons: Row 1 [Google / Naver], Row 2 [Discord Full Width] */}
+              <div className="space-y-2.5">
+                <div className="grid grid-cols-2 gap-2.5">
+                  <button
+                    type="button"
+                    onClick={handleGoogleClick}
+                    disabled={actionsBlocked}
+                    className={`w-full h-10 py-2.5 px-3 rounded-xl font-bold text-xs flex items-center justify-center gap-2 transition-colors shadow whitespace-nowrap ${
+                      actionsBlocked
+                        ? 'bg-[#1e293b] text-[#64748b] cursor-not-allowed'
+                        : 'bg-white hover:bg-slate-100 text-slate-800 cursor-pointer'
+                    }`}
+                  >
+                    <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+                      <path
+                        fill="#4285F4"
+                        d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.66-5.17 3.66-9.17z"
+                      />
+                      <path
+                        fill="#34A853"
+                        d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.1-6.72-4.93H1.19v3.15C3.17 21.3 7.21 24 12 24z"
+                      />
+                      <path
+                        fill="#FBBC05"
+                        d="M5.28 14.27c-.25-.72-.38-1.5-.38-2.27s.13-1.55.38-2.27V6.58H1.19C.43 8.12 0 9.87 0 12s.43 3.88 1.19 5.42l4.09-3.15z"
+                      />
+                      <path
+                        fill="#EA4335"
+                        d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.21 0 3.17 2.7 1.19 6.58l4.09 3.15c.95-2.83 3.6-4.98 6.72-4.98z"
+                      />
+                    </svg>
+                    <span>구글 로그인</span>
+                  </button>
 
-                <button
-                  type="button"
-                  onClick={handleNaverClick}
-                  disabled={actionsBlocked}
-                  className={`w-full h-10 py-2.5 px-3 rounded-xl font-bold text-xs flex items-center justify-center gap-2 transition-colors shadow whitespace-nowrap ${
-                    actionsBlocked
-                      ? 'bg-[#1e293b] text-[#64748b] cursor-not-allowed'
-                      : 'bg-[#03C75A] hover:bg-[#02b351] text-white cursor-pointer'
-                  }`}
-                >
-                  <svg className="w-3.5 h-3.5 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
-                    <path
-                      fill="currentColor"
-                      d="M16.273 12.845 7.376 0H0v24h7.727V11.155L16.624 24H24V0h-7.727z"
-                    />
-                  </svg>
-                  <span>{naverBusy ? '연결 중...' : '네이버 로그인'}</span>
-                </button>
+                  <button
+                    type="button"
+                    onClick={handleNaverClick}
+                    disabled={actionsBlocked}
+                    className={`w-full h-10 py-2.5 px-3 rounded-xl font-bold text-xs flex items-center justify-center gap-2 transition-colors shadow whitespace-nowrap ${
+                      actionsBlocked
+                        ? 'bg-[#1e293b] text-[#64748b] cursor-not-allowed'
+                        : 'bg-[#03C75A] hover:bg-[#02b351] text-white cursor-pointer'
+                    }`}
+                  >
+                    <svg className="w-3.5 h-3.5 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+                      <path
+                        fill="currentColor"
+                        d="M16.273 12.845 7.376 0H0v24h7.727V11.155L16.624 24H24V0h-7.727z"
+                      />
+                    </svg>
+                    <span>{naverBusy ? '연결 중...' : '네이버 로그인'}</span>
+                  </button>
+                </div>
 
-                {/* Kakao (Under Google) */}
-                <button
-                  type="button"
-                  onClick={handleKakaoClick}
-                  disabled={actionsBlocked}
-                  className={`w-full h-10 py-2.5 px-3 rounded-xl font-bold text-xs flex items-center justify-center gap-2 transition-colors shadow whitespace-nowrap ${
-                    actionsBlocked
-                      ? 'bg-[#1e293b] text-[#64748b] cursor-not-allowed'
-                      : 'bg-[#FEE500] hover:bg-[#fedd00] text-[#191919] cursor-pointer'
-                  }`}
-                >
-                  <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-                    <path d="M12 3c-5.523 0-10 3.582-10 8 0 2.868 1.905 5.38 4.779 6.758l-1.22 4.492c-.114.417.346.753.693.504l5.228-3.48c.17.014.346.026.52.026 5.523 0 10-3.582 10-8s-4.477-8-10-8z" />
-                  </svg>
-                  <span>{kakaoBusy ? '연결 중...' : '카카오 로그인'}</span>
-                </button>
-
-                {/* Discord (Under Naver) */}
+                {/* Discord Full Width (Long button below Google & Naver) */}
                 <button
                   type="button"
                   onClick={handleDiscordClick}
                   disabled={actionsBlocked}
-                  className={`w-full h-10 py-2.5 px-3 rounded-xl font-bold text-xs flex items-center justify-center gap-2 transition-colors shadow whitespace-nowrap ${
+                  className={`w-full h-11 py-2.5 px-4 rounded-xl font-bold text-xs sm:text-sm flex items-center justify-center gap-2.5 transition-colors shadow-md whitespace-nowrap ${
                     actionsBlocked
                       ? 'bg-[#1e293b] text-[#64748b] cursor-not-allowed'
                       : 'bg-[#5865F2] hover:bg-[#4752c4] text-white cursor-pointer'
                   }`}
                 >
-                  <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                  <svg className="w-5 h-5 shrink-0" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
                     <path d="M20.317 4.37a19.791 19.791 0 0 0-4.885-1.515.074.074 0 0 0-.079.037c-.21.375-.444.864-.608 1.25a18.27 18.27 0 0 0-5.487 0 12.64 12.64 0 0 0-.617-1.25.077.077 0 0 0-.079-.037A19.736 19.736 0 0 0 3.677 4.37a.07.07 0 0 0-.032.027C.533 9.046-.32 13.58.099 18.057a.082.082 0 0 0 .031.057 19.9 19.9 0 0 0 5.993 3.03.078.078 0 0 0 .084-.028c.462-.63.874-1.295 1.226-1.994.021-.041.001-.09-.041-.106a13.107 13.107 0 0 1-1.872-.892.077.077 0 0 1-.008-.128 10.2 10.2 0 0 0 .372-.292.074.074 0 0 1 .077-.01c3.929 1.793 8.18 1.793 12.061 0a.074.074 0 0 1 .078.01c.12.098.246.198.373.292a.077.077 0 0 1-.006.127 12.299 12.299 0 0 1-1.873.894.077.077 0 0 0-.041.107c.36.698.772 1.362 1.225 1.993a.076.076 0 0 0 .084.028 19.839 19.839 0 0 0 6.002-3.03.077.077 0 0 0 .032-.054c.5-5.177-.838-9.674-3.549-13.66a.061.061 0 0 0-.031-.028zM8.02 15.33c-1.183 0-2.157-1.085-2.157-2.419 0-1.333.956-2.419 2.157-2.419 1.21 0 2.176 1.096 2.157 2.42 0 1.333-.956 2.418-2.157 2.418zm7.975 0c-1.183 0-2.157-1.085-2.157-2.419 0-1.333.955-2.419 2.157-2.419 1.21 0 2.176 1.096 2.157 2.42 0 1.333-.946 2.418-2.157 2.418z" />
                   </svg>
-                  <span>{discordBusy ? '연결 중...' : '디스코드 로그인'}</span>
+                  <span>{discordBusy ? '연결 중...' : 'Discord로 계속하기'}</span>
                 </button>
               </div>
 
