@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
 import { fileURLToPath } from 'node:url';
+import 'dotenv/config';
 import express from 'express';
 import nodemailer from 'nodemailer';
 import { WebSocketServer, WebSocket } from 'ws';

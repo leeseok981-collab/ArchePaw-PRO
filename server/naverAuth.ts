@@ -352,6 +352,11 @@ const KNOWN_CALLBACK_ORIGINS = [
   'https://ais-pre-fajv4ltmgvtcdxngmgvnjb-381457261042.asia-northeast1.run.app',
 ];
 
+const REGISTERED_KAKAO_ORIGINS = [
+  'https://archepaw-pro.ai.studio',
+  'https://ais-dev-fajv4ltmgvtcdxngmgvnjb-381457261042.asia-northeast1.run.app',
+];
+
 function getAllowedCallbackOrigins(req: express.Request): Set<string> {
   const allowed = new Set<string>(KNOWN_CALLBACK_ORIGINS);
   for (const envUrl of [process.env.APP_URL, process.env.SHARED_APP_URL, process.env.NAVER_CALLBACK_URL]) {
@@ -393,8 +398,19 @@ function resolveOAuthCallbackUrl(req: express.Request, provider: 'naver' | 'kaka
     try {
       const parsed = new URL(rawOrigin.trim());
       if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return null;
-      if (allowedOrigins.has(parsed.origin)) {
-        return `${parsed.origin}/api/auth/${provider}/callback`;
+      let targetOrigin = parsed.origin;
+      // If client origin is ais-pre-*, map back to ais-dev-* for Kakao if needed,
+      // or if provider is kakao, ensure it matches registered origins.
+      if (provider === 'kakao') {
+        if (targetOrigin === REGISTERED_KAKAO_ORIGINS[0] || targetOrigin === REGISTERED_KAKAO_ORIGINS[1]) {
+          return `${targetOrigin}/api/auth/kakao/callback`;
+        }
+        if (parsed.hostname.startsWith('ais-pre-fajv4ltmgvtcdxngmgvnjb-381457261042')) {
+          return `https://ais-dev-fajv4ltmgvtcdxngmgvnjb-381457261042.asia-northeast1.run.app/api/auth/kakao/callback`;
+        }
+      }
+      if (allowedOrigins.has(targetOrigin)) {
+        return `${targetOrigin}/api/auth/${provider}/callback`;
       }
     } catch {
       return null;
@@ -414,13 +430,38 @@ function resolveOAuthCallbackUrl(req: express.Request, provider: 'naver' | 'kaka
   else if (provider === 'discord') explicit = (process.env.DISCORD_CALLBACK_URL || '').trim();
   if (explicit) return explicit;
 
+  // Check host header against registered Kakao origins
+  const reqHost = String(req.headers['x-forwarded-host'] || req.headers.host || '').split(':')[0].toLowerCase();
+  if (provider === 'kakao') {
+    if (reqHost === 'archepaw-pro.ai.studio') {
+      return 'https://archepaw-pro.ai.studio/api/auth/kakao/callback';
+    }
+    if (reqHost.includes('fajv4ltmgvtcdxngmgvnjb-381457261042')) {
+      return 'https://ais-dev-fajv4ltmgvtcdxngmgvnjb-381457261042.asia-northeast1.run.app/api/auth/kakao/callback';
+    }
+  }
+
   const appUrl = (process.env.APP_URL || '').trim();
   if (appUrl) {
     try {
-      return `${new URL(appUrl).origin}/api/auth/${provider}/callback`;
+      const parsedApp = new URL(appUrl);
+      if (provider === 'kakao') {
+        if (parsedApp.hostname === 'archepaw-pro.ai.studio') {
+          return 'https://archepaw-pro.ai.studio/api/auth/kakao/callback';
+        }
+        if (parsedApp.hostname.includes('fajv4ltmgvtcdxngmgvnjb-381457261042')) {
+          return 'https://ais-dev-fajv4ltmgvtcdxngmgvnjb-381457261042.asia-northeast1.run.app/api/auth/kakao/callback';
+        }
+      }
+      return `${parsedApp.origin}/api/auth/${provider}/callback`;
     } catch {
       // fall through
     }
+  }
+
+  // Fallback for Kakao strictly to primary registered URL
+  if (provider === 'kakao') {
+    return 'https://archepaw-pro.ai.studio/api/auth/kakao/callback';
   }
 
   const host = String(req.headers['x-forwarded-host'] || req.headers.host || 'localhost:3000');
