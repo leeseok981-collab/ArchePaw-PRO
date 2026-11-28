@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { tx } from '../i18n';
 import { TimePreset, WeatherKind } from './types';
 import { getTerrainHeight } from './terrain';
 import { SoundEngine } from './audio';
@@ -155,12 +156,12 @@ const TIME_KEYFRAMES: TimeKeyframe[] = [
   },
 ];
 
-const WEATHER_LABELS: Record<WeatherKind, string> = {
-  clear: '맑음',
-  rain: '보슬비',
-  storm: '뇌우',
-  fog: '짙은 안개',
-  snow: '눈',
+const WEATHER_LABELS: Record<WeatherKind, () => string> = {
+  clear: () => tx('맑음', 'Clear', '晴れ'),
+  rain: () => tx('보슬비', 'Drizzle', '小雨'),
+  storm: () => tx('뇌우', 'Thunderstorm', '雷雨'),
+  fog: () => tx('짙은 안개', 'Dense Fog', '濃霧'),
+  snow: () => tx('눈', 'Snow', '雪'),
 };
 
 const WEATHER_ORDER: WeatherKind[] = ['clear', 'rain', 'snow', 'fog', 'clear', 'storm'];
@@ -297,6 +298,7 @@ export class WorldEnvironmentController {
   private particleScale = 0.6;
   private weatherEffectsEnabled = true;
   private viewDistanceFogBias = 0;
+  private envFrame = 0;
   private lastSkyTimeBucket = -999;
   private lastSkyOvercastBucket = -999;
   private lastSkyLightning = -1;
@@ -309,6 +311,7 @@ export class WorldEnvironmentController {
     mesh: THREE.Mesh;
     baseX: number;
     baseZ: number;
+    baseGroundY: number;
     yOffset: number;
     speed: number;
     phase: number;
@@ -894,7 +897,8 @@ export class WorldEnvironmentController {
       const bx = Math.cos(a) * dist;
       const bz = Math.sin(a) * dist;
       const yOffset = 1.9 + (i % 4) * 1.1;
-      bm.position.set(bx, getTerrainHeight(bx, bz) + yOffset, bz);
+      const baseGroundY = getTerrainHeight(bx, bz);
+      bm.position.set(bx, baseGroundY + yOffset, bz);
       bm.rotation.y = a + Math.PI / 2;
       const sc = 0.85 + (i % 4) * 0.28;
       bm.scale.set(sc, sc * 0.85, 1);
@@ -903,6 +907,7 @@ export class WorldEnvironmentController {
         mesh: bm,
         baseX: bx,
         baseZ: bz,
+        baseGroundY,
         yOffset,
         speed: 0.55 + (i % 4) * 0.22,
         phase: i * 1.13,
@@ -1069,7 +1074,7 @@ export class WorldEnvironmentController {
   }
 
   public getWeatherLabel(): string {
-    return WEATHER_LABELS[this.weather];
+    return WEATHER_LABELS[this.weather]();
   }
 
   public getTimeClockText(): string {
@@ -1080,11 +1085,11 @@ export class WorldEnvironmentController {
 
   public getTimePhaseLabel(): string {
     const t = this.timeOfDay;
-    if (t >= 4.5 && t < 7.0) return '새벽';
-    if (t >= 7.0 && t < 11.0) return '아침';
-    if (t >= 11.0 && t < 16.5) return '낮';
-    if (t >= 16.5 && t < 19.5) return '노을';
-    return '밤';
+    if (t >= 4.5 && t < 7.0) return tx('새벽', 'Dawn', '夜明け');
+    if (t >= 7.0 && t < 11.0) return tx('아침', 'Morning', '朝');
+    if (t >= 11.0 && t < 16.5) return tx('낮', 'Daytime', '昼');
+    if (t >= 16.5 && t < 19.5) return tx('노을', 'Sunset', '夕暮れ');
+    return tx('밤', 'Night', '夜');
   }
 
   public isRaining(): boolean {
@@ -1157,6 +1162,7 @@ export class WorldEnvironmentController {
     playerY = 0,
     playerZ = 0,
   ): void {
+    this.envFrame++;
     let k0 = TIME_KEYFRAMES[0];
     let k1 = TIME_KEYFRAMES[1];
     for (let i = 0; i < TIME_KEYFRAMES.length - 1; i++) {
@@ -1479,9 +1485,8 @@ export class WorldEnvironmentController {
       this.rainBlend * 0.38,
       this.nightFactor * 0.22,
       dawnMist,
-      0.1,
     );
-    if (this.weatherEffectsEnabled && this.particleScale >= 0.35 && ambientMist > 0.02) {
+    if (this.weatherEffectsEnabled && this.particleScale >= 0.35 && ambientMist > 0.08) {
       this.mistGroup.visible = true;
       this.mistMat.color.copy(_fogColor).lerp(_tmpColor.setHex(0xffffff), 0.35);
       this.fogBankMat.color.copy(_fogColor).lerp(_tmpColor.setHex(0xeef6ff), 0.28);
@@ -1496,16 +1501,18 @@ export class WorldEnvironmentController {
           mp.rotation.z += dt * (i % 2 === 0 ? 0.09 : -0.07);
         }
       }
-      const bankLimit = Math.ceil(this.fogBanks.length * this.particleScale);
+      const updateBanks = ambientMist > 0.14;
+      const bankLimit = updateBanks ? Math.ceil(this.fogBanks.length * this.particleScale) : 0;
+      const moveBanksThisFrame = (this.envFrame & 1) === 0;
       for (let i = 0; i < this.fogBanks.length; i++) {
         const fb = this.fogBanks[i];
         fb.mesh.visible = i < bankLimit;
-        if (!fb.mesh.visible) continue;
+        if (!fb.mesh.visible || !moveBanksThisFrame) continue;
         const driftX = fb.baseX + Math.sin(elapsed * 0.14 * fb.speed + fb.phase) * 7.5;
         const driftZ = fb.baseZ + Math.cos(elapsed * 0.12 * fb.speed + fb.phase) * 6.0;
         fb.mesh.position.set(
           driftX,
-          getTerrainHeight(driftX, driftZ) + fb.yOffset + Math.sin(elapsed * 0.5 + fb.phase) * 0.35,
+          fb.baseGroundY + fb.yOffset + Math.sin(elapsed * 0.5 + fb.phase) * 0.35,
           driftZ,
         );
         fb.mesh.lookAt(playerX, fb.mesh.position.y, playerZ);
@@ -1528,43 +1535,49 @@ export class WorldEnvironmentController {
 
     if (this.weatherEffectsEnabled && this.particleScale > 0.05) {
       this.leafMesh.visible = true;
-      const activeLeafRatio = THREE.MathUtils.clamp(
-        0.28 + this.rainBlend * 0.52 + this.stormBlend * 0.28 - this.fogBlend * 0.12,
-        0.16,
-        1.0,
-      );
-      const activeLeafCount = Math.floor(this.leafCount * activeLeafRatio * this.particleScale);
-      this.leafMesh.count = activeLeafCount;
+      const throttleLeaves = this.particleScale <= 0.65;
+      if (!throttleLeaves || (this.envFrame & 1) === 0) {
+        const leafDt = throttleLeaves ? dt * 2 : dt;
+        const activeLeafRatio = THREE.MathUtils.clamp(
+          0.28 + this.rainBlend * 0.52 + this.stormBlend * 0.28 - this.fogBlend * 0.12,
+          0.16,
+          1.0,
+        );
+        const activeLeafCount = Math.floor(this.leafCount * activeLeafRatio * this.particleScale);
+        this.leafMesh.count = activeLeafCount;
 
-      for (let i = 0; i < activeLeafCount; i++) {
-        const lf = this.leaves[i];
-        const flutter = Math.sin(elapsed * lf.flutterFreq + lf.phase);
-        const swirl = Math.cos(elapsed * (lf.flutterFreq * 0.72) + lf.phase);
-        lf.x += (windVelX + flutter * lf.flutterAmp) * dt;
-        lf.z += (windVelZ + swirl * lf.flutterAmp) * dt;
-        lf.y -= lf.fallSpeed * (0.82 + this.rainBlend * 0.48 + this.stormBlend * 0.35) * dt;
-        lf.y += Math.sin(elapsed * lf.flutterFreq * 1.4 + lf.phase) * 0.22 * dt;
+        for (let i = 0; i < activeLeafCount; i++) {
+          const lf = this.leaves[i];
+          const flutter = Math.sin(elapsed * lf.flutterFreq + lf.phase);
+          const swirl = Math.cos(elapsed * (lf.flutterFreq * 0.72) + lf.phase);
+          lf.x += (windVelX + flutter * lf.flutterAmp) * leafDt;
+          lf.z += (windVelZ + swirl * lf.flutterAmp) * leafDt;
+          lf.y -= lf.fallSpeed * (0.82 + this.rainBlend * 0.48 + this.stormBlend * 0.35) * leafDt;
+          lf.y += Math.sin(elapsed * lf.flutterFreq * 1.4 + lf.phase) * 0.22 * leafDt;
 
-        const groundAtLeaf = getTerrainHeight(lf.x, lf.z);
-        if (lf.y < groundAtLeaf + 0.18 || Math.abs(lf.x - playerX) > 24 || Math.abs(lf.z - playerZ) > 24) {
-          lf.x = playerX - windVelX * 1.4 + (Math.random() - 0.5) * 42;
-          lf.z = playerZ - windVelZ * 1.1 + (Math.random() - 0.5) * 42;
-          lf.y = Math.max(playerY, getTerrainHeight(lf.x, lf.z)) + 4.5 + Math.random() * 11;
+          const outOfBounds = Math.abs(lf.x - playerX) > 24 || Math.abs(lf.z - playerZ) > 24;
+          const hitGround =
+            !outOfBounds && lf.y < playerY + 2.8 && lf.y < getTerrainHeight(lf.x, lf.z) + 0.18;
+          if (outOfBounds || hitGround || lf.y < -8) {
+            lf.x = playerX - windVelX * 1.4 + (Math.random() - 0.5) * 42;
+            lf.z = playerZ - windVelZ * 1.1 + (Math.random() - 0.5) * 42;
+            lf.y = Math.max(playerY, getTerrainHeight(lf.x, lf.z)) + 4.5 + Math.random() * 11;
+          }
+
+          const spinBoost = 1 + this.windStrength * 1.9;
+          lf.rotX += lf.spinX * spinBoost * leafDt;
+          lf.rotY += lf.spinY * spinBoost * leafDt;
+          lf.rotZ += lf.spinZ * spinBoost * leafDt;
+
+          _leafDummy.position.set(lf.x, lf.y, lf.z);
+          _leafDummy.rotation.set(lf.rotX, lf.rotY, lf.rotZ);
+          _leafDummy.scale.setScalar(lf.baseScale);
+          _leafDummy.updateMatrix();
+          this.leafMesh.setMatrixAt(i, _leafDummy.matrix);
         }
-
-        const spinBoost = 1 + this.windStrength * 1.9;
-        lf.rotX += lf.spinX * spinBoost * dt;
-        lf.rotY += lf.spinY * spinBoost * dt;
-        lf.rotZ += lf.spinZ * spinBoost * dt;
-
-        _leafDummy.position.set(lf.x, lf.y, lf.z);
-        _leafDummy.rotation.set(lf.rotX, lf.rotY, lf.rotZ);
-        _leafDummy.scale.setScalar(lf.baseScale);
-        _leafDummy.updateMatrix();
-        this.leafMesh.setMatrixAt(i, _leafDummy.matrix);
-      }
-      if (activeLeafCount > 0) {
-        this.leafMesh.instanceMatrix.needsUpdate = true;
+        if (activeLeafCount > 0) {
+          this.leafMesh.instanceMatrix.needsUpdate = true;
+        }
       }
     } else {
       this.leafMesh.visible = false;

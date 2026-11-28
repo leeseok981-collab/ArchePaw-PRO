@@ -1,11 +1,16 @@
 import React, { useEffect, useState } from 'react';
 import {
   ArrowLeft,
+  Box,
   Crosshair,
+  Flame,
   Globe,
   Heart,
+  Image as ImageIcon,
   Infinity as InfinityIcon,
   LogIn,
+  Mail,
+  MessageCircle,
   Play,
   Plus,
   RefreshCw,
@@ -16,6 +21,7 @@ import {
   Trash2,
   User,
   UserCog,
+  UserPlus,
   Users,
   Wand2,
   Zap,
@@ -30,6 +36,7 @@ import {
 } from '../game/types';
 import { formatSavedDateTime, generateRandomRoomCode } from '../game/saveSystem';
 import { UserProfile } from '../game/userConfig';
+import { ClassModelPreview3D } from './ClassModelPreview3D';
 
 export interface CreateWorldInput {
   name: string;
@@ -45,6 +52,7 @@ interface TitleScreenProps {
   selectedClass: PlayerClassId;
   isOnline: boolean;
   firebaseUser: FirebaseUser | null;
+  isAuthenticated?: boolean;
   authBusy: boolean;
   profile: UserProfile;
   onPreviewClass: (classId: PlayerClassId) => void;
@@ -55,7 +63,12 @@ interface TitleScreenProps {
   onOpenMultiplayer: () => void;
   onOpenSettings: () => void;
   onOpenProfile: () => void;
-  onSignInGoogle: () => void;
+  onOpenLogin: (mode: 'login' | 'register') => void;
+  onOpenInquiry: () => void;
+  archiTalkAdded?: boolean;
+  archiTalkUnreadCount?: number;
+  archiTalkHasActiveCall?: boolean;
+  onOpenArchiTalk?: () => void;
 }
 
 export const TitleScreen: React.FC<TitleScreenProps> = ({
@@ -63,6 +76,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
   selectedClass,
   isOnline,
   firebaseUser,
+  isAuthenticated,
   authBusy,
   profile,
   onPreviewClass,
@@ -73,7 +87,12 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
   onOpenMultiplayer,
   onOpenSettings,
   onOpenProfile,
-  onSignInGoogle,
+  onOpenLogin,
+  onOpenInquiry,
+  archiTalkAdded = false,
+  archiTalkUnreadCount = 0,
+  archiTalkHasActiveCall = false,
+  onOpenArchiTalk,
 }) => {
   const [step, setStep] = useState<'main' | 'worlds' | 'create'>('main');
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
@@ -83,14 +102,9 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
   const [gameMode, setGameMode] = useState<GameMode>('survival');
   const [isMultiplayer, setIsMultiplayer] = useState<boolean>(false);
   const [roomCode, setRoomCode] = useState<string>(() => generateRandomRoomCode());
+  const [previewTab, setPreviewTab] = useState<'3d' | 'sheet'>('3d');
   const activeClass = getClassSpec(selectedClass);
-  const [nickname, setNickname] = useState<string>(profile.nickname || activeClass.defaultNickname);
-
-  useEffect(() => {
-    if (profile.nickname) {
-      setNickname(profile.nickname);
-    }
-  }, [profile.nickname]);
+  const autoNickname = (profile.nickname || activeClass.defaultNickname).trim();
 
   useEffect(() => {
     onTitleCameraMode(step === 'create' ? 'character' : 'scenic');
@@ -102,7 +116,12 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
     setGameMode('survival');
     setIsMultiplayer(false);
     setRoomCode(generateRandomRoomCode());
+    setPreviewTab('3d');
     setStep('create');
+  };
+
+  const handleOpenAuth = (mode: 'login' | 'register') => {
+    onOpenLogin(mode);
   };
 
   const renderClassIcon = (id: PlayerClassId, accentHex: string) => {
@@ -117,12 +136,18 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
         return <Wand2 className="w-3.5 h-3.5 shrink-0" style={{ color: accentHex }} />;
       case 'rogue':
         return <Zap className="w-3.5 h-3.5 shrink-0" style={{ color: accentHex }} />;
+      case 'martial_artist':
+        return <Flame className="w-3.5 h-3.5 shrink-0" style={{ color: accentHex }} />;
+      case 'spellblade':
+        return <Swords className="w-3.5 h-3.5 shrink-0" style={{ color: accentHex }} />;
+      case 'summoner':
+        return <Sparkles className="w-3.5 h-3.5 shrink-0" style={{ color: accentHex }} />;
     }
   };
 
   const handleCreateSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    const cleanedNick = nickname.trim() || profile.nickname || activeClass.defaultNickname;
+    const cleanedNick = autoNickname;
     const cleanedName = worldName.trim() || `아키포우 월드 ${worlds.length + 1}`;
     const cleanedCode = isMultiplayer
       ? roomCode.trim().replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 24) || generateRandomRoomCode()
@@ -155,7 +180,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
       {step === 'main' && (
         /* ==================== STEP 1: MAIN MENU ==================== */
         <div
-          className="relative z-10 flex-1 w-full flex flex-col justify-between p-4 sm:p-6 pointer-events-none"
+          className="relative z-10 flex-1 w-full flex flex-col justify-between p-4 sm:p-6 pointer-events-none animate-ui-step"
           style={{
             paddingTop: 'max(14px, env(safe-area-inset-top))',
             paddingBottom: 'max(14px, env(safe-area-inset-bottom))',
@@ -170,34 +195,50 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
                 className="flex items-center gap-2.5 pl-1.5 pr-3 py-1.5 rounded-xl bg-[#0f151f]/88 hover:bg-[#172130]/94 border border-white/14 transition-colors cursor-pointer shadow-lg"
                 title="프로필 사진 및 닉네임 설정"
               >
-                <div className="w-8 h-8 rounded-full overflow-hidden border border-[#e6b43c]/80 bg-[#1a2433] shrink-0">
-                  <img
-                    src={profile.avatarData}
-                    alt={profile.nickname}
-                    className="w-full h-full object-cover"
-                  />
+                <div className="w-8 h-8 rounded-full overflow-hidden border border-[#e6b43c]/80 bg-[#1a2433] shrink-0 flex items-center justify-center">
+                  {profile.avatarData && profile.avatarKind !== 'none' && profile.avatarKind !== 'preset' ? (
+                    <img
+                      src={profile.avatarData}
+                      alt={profile.nickname}
+                      referrerPolicy="no-referrer"
+                      className="w-full h-full object-cover"
+                    />
+                  ) : (
+                    <User className="w-4 h-4 text-[#94a3b8]" />
+                  )}
                 </div>
                 <div className="text-left min-w-0 max-w-[130px] sm:max-w-[170px]">
                   <div className="text-xs font-bold text-[#f7f3ea] truncate leading-tight">
                     {profile.nickname}
                   </div>
                   <div className="text-[10px] text-[#94a3b8] truncate leading-tight">
-                    {firebaseUser ? 'Google 연동 · 프로필' : '프로필 설정'}
+                    {(isAuthenticated ?? Boolean(firebaseUser)) ? '계정 연동 · 프로필' : '프로필 설정'}
                   </div>
                 </div>
                 <UserCog className="w-3.5 h-3.5 text-[#facc15] shrink-0" />
               </button>
 
-              {!firebaseUser && isOnline && (
-                <button
-                  type="button"
-                  disabled={authBusy}
-                  onClick={onSignInGoogle}
-                  className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[#f8f5ee]/95 hover:bg-white text-[#111827] text-xs font-bold shadow-lg transition-colors cursor-pointer whitespace-nowrap"
-                >
-                  <LogIn className="w-3.5 h-3.5" />
-                  <span>{authBusy ? '로그인 중...' : 'Google 로그인'}</span>
-                </button>
+              {!(isAuthenticated ?? Boolean(firebaseUser)) && isOnline && (
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    disabled={authBusy}
+                    onClick={() => handleOpenAuth('login')}
+                    className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#f8f5ee] hover:bg-white disabled:bg-[#222934] disabled:text-[#64748b] text-[#111827] text-xs font-bold shadow-lg transition-colors cursor-pointer whitespace-nowrap"
+                  >
+                    <LogIn className="w-3.5 h-3.5" />
+                    <span>{authBusy ? '연결 중...' : '로그인'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={authBusy}
+                    onClick={() => handleOpenAuth('register')}
+                    className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#facc15] hover:bg-[#fde047] disabled:bg-[#222934] disabled:text-[#64748b] text-[#171209] text-xs font-bold shadow-lg transition-colors cursor-pointer whitespace-nowrap"
+                  >
+                    <UserPlus className="w-3.5 h-3.5" />
+                    <span>회원가입</span>
+                  </button>
+                </div>
               )}
             </div>
 
@@ -209,12 +250,41 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
               </div>
             )}
 
-            <div className="w-2 shrink-0" />
+            <div className="pointer-events-auto flex items-center gap-2 shrink-0">
+              {onOpenArchiTalk && (archiTalkAdded || archiTalkUnreadCount > 0 || archiTalkHasActiveCall) && (
+                <button
+                  type="button"
+                  onClick={onOpenArchiTalk}
+                  className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[#0f151f]/88 hover:bg-[#172130]/94 border border-[#facc15]/35 text-xs font-bold text-[#fde047] cursor-pointer shadow-lg transition-colors whitespace-nowrap"
+                  title="아키톡 메신저 열기"
+                >
+                  <MessageCircle className="w-3.5 h-3.5" />
+                  <span>아키톡</span>
+                  {archiTalkUnreadCount > 0 && (
+                    <span className="px-1.5 py-0.5 rounded-full bg-[#ef4444] text-white text-[10px] font-mono-num leading-none">
+                      {archiTalkUnreadCount > 99 ? '99+' : archiTalkUnreadCount}
+                    </span>
+                  )}
+                  {archiTalkHasActiveCall && (
+                    <span className="w-2 h-2 rounded-full bg-[#4ade80] animate-pulse" />
+                  )}
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={onOpenInquiry}
+                className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[#0f151f]/88 hover:bg-[#172130]/94 border border-white/14 text-xs font-bold text-[#e2e8f0] cursor-pointer shadow-lg transition-colors whitespace-nowrap"
+                title="개발자 1:1 문의하기 (monejo@naver.com)"
+              >
+                <Mail className="w-3.5 h-3.5 text-[#facc15]" />
+                <span>1:1 문의</span>
+              </button>
+            </div>
           </div>
 
           {/* CENTER HERO: High-Craft Geometric Ornament + Centered Yellow English & Korean Title + Menu Stack */}
           <div className="my-auto flex flex-col items-center justify-center text-center pointer-events-none px-2">
-            <div className="relative flex flex-col items-center justify-center px-8 sm:px-14 py-7 sm:py-9 mb-6 sm:mb-7">
+            <div className="relative flex flex-col items-center justify-center px-10 sm:px-16 py-7 sm:py-9 mb-6 sm:mb-7">
               <svg
                 viewBox="0 0 460 210"
                 fill="none"
@@ -282,13 +352,16 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
                 <span className="font-display text-xs sm:text-sm tracking-[0.34em] text-[#facc15] font-bold drop-shadow-[0_2px_10px_rgba(250,204,21,0.35)]">
                   ARCHEPAW SANDBOX
                 </span>
+                <span className="mt-1 font-display text-xs sm:text-sm tracking-[0.34em] text-[#facc15] font-bold drop-shadow-[0_2px_10px_rgba(250,204,21,0.35)]">
+                  PRO 2
+                </span>
                 <div className="my-2 flex items-center gap-2.5">
                   <span className="h-[1px] w-10 sm:w-14 bg-gradient-to-r from-transparent to-[#facc15]/80" />
                   <span className="w-2 h-2 rotate-45 bg-[#facc15]" />
                   <span className="h-[1px] w-10 sm:w-14 bg-gradient-to-l from-transparent to-[#facc15]/80" />
                 </div>
-                <h1 className="text-5xl sm:text-6xl font-extrabold tracking-tight text-[#fbf8f1] leading-none drop-shadow-[0_4px_18px_rgba(0,0,0,0.72)]">
-                  아키포우
+                <h1 className="font-hero-title text-[2.65rem] sm:text-[3.5rem] font-black tracking-[0.04em] text-white leading-none whitespace-nowrap">
+                  아키포우 2
                 </h1>
               </div>
             </div>
@@ -394,13 +467,13 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
       {step === 'worlds' && (
         /* ==================== STEP 2: WORLD LIST SCREEN + BOTTOM "맵 만들기" BUTTON ==================== */
         <div
-          className="relative z-10 flex-1 w-full flex flex-col items-center justify-center p-4 sm:p-6 pointer-events-auto"
+          className="relative z-10 flex-1 w-full flex flex-col items-center justify-center p-4 sm:p-6 pointer-events-auto animate-ui-step"
           style={{
             paddingTop: 'max(16px, env(safe-area-inset-top))',
             paddingBottom: 'max(16px, env(safe-area-inset-bottom))',
           }}
         >
-          <div className="w-full max-w-[680px] max-h-[86dvh] flex flex-col rounded-2xl bg-[#101620]/95 border border-white/14 shadow-2xl overflow-hidden">
+          <div className="w-full max-w-[680px] max-h-[86dvh] flex flex-col rounded-2xl bg-[#101620]/95 border border-white/14 shadow-2xl overflow-hidden animate-ui-panel">
             {/* Top Header */}
             <div className="flex items-center justify-between gap-3 px-5 py-4 border-b border-white/10">
               <div className="flex items-center gap-3 min-w-0">
@@ -556,273 +629,404 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
       )}
 
       {step === 'create' && (
-        /* ==================== STEP 3: CREATE NEW WORLD (MODE + MULTIPLAYER CODE + CLASS) ==================== */
+        /* ==================== STEP 3: CREATE NEW WORLD (LEFT FORM + RIGHT 3D PREVIEW & TOP MODEL SHEET) ==================== */
         <div
-          className="relative z-10 w-full h-full overflow-y-auto flex items-start sm:items-center pointer-events-auto"
+          className="relative z-10 w-full h-full overflow-y-auto pointer-events-auto animate-ui-step"
           style={{
             paddingTop: 'max(14px, env(safe-area-inset-top))',
             paddingBottom: 'max(14px, env(safe-area-inset-bottom))',
           }}
         >
-          <form
-            onSubmit={handleCreateSubmit}
-            className="w-full max-w-[610px] pl-4 sm:pl-10 pr-4 py-4 my-auto flex flex-col gap-3.5"
-          >
-            {/* Header */}
-            <div className="flex items-center justify-between gap-2">
-              <button
-                type="button"
-                onClick={() => setStep('worlds')}
-                className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#161e29]/92 hover:bg-[#202c3d] border border-white/12 text-xs font-semibold text-[#cbd5e1] transition-colors cursor-pointer whitespace-nowrap"
-              >
-                <ArrowLeft className="w-3.5 h-3.5" />
-                <span>월드 리스트로</span>
-              </button>
-              <span className="text-xs font-semibold text-[#e6b43c] whitespace-nowrap">
-                새 맵 설정
-              </span>
-            </div>
-
-            <div>
-              <h2 className="text-xl sm:text-2xl font-bold text-[#f7f3ea] tracking-tight">
-                맵 만들기
-              </h2>
-              <p className="text-xs text-[#94a3b8] mt-0.5">
-                게임 모드, 멀티플레이 코드, 시작 직업을 정하고 월드를 생성하세요
-              </p>
-            </div>
-
-            {/* 1. World Name */}
-            <div className="space-y-1.5">
-              <label className="block text-xs font-semibold text-[#cbd5e1]">월드 이름</label>
-              <input
-                type="text"
-                value={worldName}
-                maxLength={28}
-                onChange={(e) => setWorldName(e.target.value)}
-                placeholder="월드 이름을 입력하세요"
-                className="w-full min-h-[42px] px-3.5 py-2 rounded-xl bg-[#121923]/94 border border-white/15 text-sm font-semibold text-[#f7f3ea] placeholder:text-[#64748b] focus:outline-none focus:border-[#e6b43c]"
-              />
-            </div>
-
-            {/* 2. Game Mode Selection: Survival vs Creative */}
-            <div className="space-y-1.5">
-              <span className="block text-xs font-semibold text-[#cbd5e1]">게임 모드</span>
-              <div className="grid grid-cols-2 gap-2.5">
-                <button
-                  type="button"
-                  onClick={() => setGameMode('survival')}
-                  className={`text-left p-3.5 rounded-xl border transition-all cursor-pointer space-y-1 ${
-                    gameMode === 'survival'
-                      ? 'bg-[#172821] border-[#4ade80] shadow-md'
-                      : 'bg-[#121923]/90 hover:bg-[#192230] border-white/12'
-                  }`}
-                >
-                  <div className="flex items-center gap-2">
-                    <Swords
-                      className={`w-4 h-4 shrink-0 ${
-                        gameMode === 'survival' ? 'text-[#4ade80]' : 'text-[#94a3b8]'
-                      }`}
-                    />
-                    <span
-                      className={`text-sm font-bold whitespace-nowrap ${
-                        gameMode === 'survival' ? 'text-[#86efac]' : 'text-[#e2e8f0]'
-                      }`}
-                    >
-                      서바이벌
-                    </span>
-                  </div>
-                  <p className="text-[11px] text-[#94a3b8] leading-snug">
-                    기존과 동일한 생존 탐험 · 체력/배고픔/기력 관리 및 몬스터 전투
-                  </p>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => setGameMode('creative')}
-                  className={`text-left p-3.5 rounded-xl border transition-all cursor-pointer space-y-1 ${
-                    gameMode === 'creative'
-                      ? 'bg-[#162335] border-[#38bdf8] shadow-md'
-                      : 'bg-[#121923]/90 hover:bg-[#192230] border-white/12'
-                  }`}
-                >
-                  <div className="flex items-center gap-2">
-                    <InfinityIcon
-                      className={`w-4 h-4 shrink-0 ${
-                        gameMode === 'creative' ? 'text-[#38bdf8]' : 'text-[#94a3b8]'
-                      }`}
-                    />
-                    <span
-                      className={`text-sm font-bold whitespace-nowrap ${
-                        gameMode === 'creative' ? 'text-[#7dd3fc]' : 'text-[#e2e8f0]'
-                      }`}
-                    >
-                      크리에이티브
-                    </span>
-                  </div>
-                  <p className="text-[11px] text-[#94a3b8] leading-snug">
-                    몹 비선공 · 체력/배고픔/달리기 무한 · 모든 아이템 &amp; 몹 생성알 9칸 바
-                  </p>
-                </button>
-              </div>
-            </div>
-
-            {/* 3. Multiplayer Toggle + Room Code */}
-            <div className="rounded-xl bg-[#121923]/92 border border-white/12 p-3.5 space-y-3">
+          <div className="w-full max-w-[1280px] min-h-full mx-auto px-4 sm:px-6 lg:px-8 py-4 grid grid-cols-1 lg:grid-cols-[minmax(0,500px)_1fr] gap-5 items-center">
+            {/* LEFT COLUMN: World Setup & Class Picker */}
+            <form
+              onSubmit={handleCreateSubmit}
+              className="w-full flex flex-col gap-3 rounded-2xl bg-[#0e141e]/94 border border-white/12 p-4 sm:p-5 shadow-2xl"
+            >
+              {/* Header */}
               <div className="flex items-center justify-between gap-2">
-                <span className="text-xs font-semibold text-[#cbd5e1]">멀티플레이 설정</span>
-                {!isOnline && (
-                  <span className="text-[11px] text-[#fbbf24]">현재 오프라인 상태</span>
+                <button
+                  type="button"
+                  onClick={() => setStep('worlds')}
+                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#161e29] hover:bg-[#202c3d] border border-white/12 text-xs font-semibold text-[#cbd5e1] transition-colors cursor-pointer whitespace-nowrap"
+                >
+                  <ArrowLeft className="w-3.5 h-3.5" />
+                  <span>월드 리스트로</span>
+                </button>
+                <span className="text-xs font-semibold text-[#e6b43c] whitespace-nowrap">
+                  새 맵 설정
+                </span>
+              </div>
+
+              <div>
+                <h2 className="text-xl font-bold text-[#f7f3ea] tracking-tight">
+                  맵 만들기
+                </h2>
+                <p className="text-xs text-[#94a3b8] mt-0.5">
+                  직업을 선택하면 오른쪽에서 3D 모델 미리보기 및 상단 전개도 이미지를 확인할 수 있습니다
+                </p>
+              </div>
+
+              {/* 1. World Name */}
+              <div className="space-y-1">
+                <label className="block text-xs font-semibold text-[#cbd5e1]">월드 이름</label>
+                <input
+                  type="text"
+                  value={worldName}
+                  maxLength={28}
+                  onChange={(e) => setWorldName(e.target.value)}
+                  placeholder="월드 이름을 입력하세요"
+                  className="w-full min-h-[40px] px-3.5 py-2 rounded-xl bg-[#121923] border border-white/15 text-sm font-semibold text-[#f7f3ea] placeholder:text-[#64748b] focus:outline-none focus:border-[#e6b43c]"
+                />
+              </div>
+
+              {/* 2. Game Mode Selection: Survival vs Creative */}
+              <div className="space-y-1">
+                <span className="block text-xs font-semibold text-[#cbd5e1]">게임 모드</span>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setGameMode('survival')}
+                    className={`text-left p-3 rounded-xl border transition-all cursor-pointer space-y-1 ${
+                      gameMode === 'survival'
+                        ? 'bg-[#172821] border-[#4ade80] shadow-md'
+                        : 'bg-[#121923] hover:bg-[#192230] border-white/12'
+                    }`}
+                  >
+                    <div className="flex items-center gap-2">
+                      <Swords
+                        className={`w-4 h-4 shrink-0 ${
+                          gameMode === 'survival' ? 'text-[#4ade80]' : 'text-[#94a3b8]'
+                        }`}
+                      />
+                      <span
+                        className={`text-sm font-bold whitespace-nowrap ${
+                          gameMode === 'survival' ? 'text-[#86efac]' : 'text-[#e2e8f0]'
+                        }`}
+                      >
+                        서바이벌
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-[#94a3b8] leading-snug">
+                      체력·배고픔·기력 생존 탐험 및 전투
+                    </p>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setGameMode('creative')}
+                    className={`text-left p-3 rounded-xl border transition-all cursor-pointer space-y-1 ${
+                      gameMode === 'creative'
+                        ? 'bg-[#162335] border-[#38bdf8] shadow-md'
+                        : 'bg-[#121923] hover:bg-[#192230] border-white/12'
+                    }`}
+                  >
+                    <div className="flex items-center gap-2">
+                      <InfinityIcon
+                        className={`w-4 h-4 shrink-0 ${
+                          gameMode === 'creative' ? 'text-[#38bdf8]' : 'text-[#94a3b8]'
+                        }`}
+                      />
+                      <span
+                        className={`text-sm font-bold whitespace-nowrap ${
+                          gameMode === 'creative' ? 'text-[#7dd3fc]' : 'text-[#e2e8f0]'
+                        }`}
+                      >
+                        크리에이티브
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-[#94a3b8] leading-snug">
+                      비행·자원 무한 · 모든 아이템 &amp; 생성알
+                    </p>
+                  </button>
+                </div>
+              </div>
+
+              {/* 3. Multiplayer Toggle + Room Code */}
+              <div className="rounded-xl bg-[#121923] border border-white/12 p-3 space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-semibold text-[#cbd5e1]">멀티플레이 설정</span>
+                  {!isOnline && (
+                    <span className="text-[11px] text-[#fbbf24]">현재 오프라인 상태</span>
+                  )}
+                </div>
+
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setIsMultiplayer(false)}
+                    className={`min-h-[38px] px-3 py-1.5 rounded-lg border text-xs font-bold flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap ${
+                      !isMultiplayer
+                        ? 'bg-[#222d3e] border-[#facc15] text-[#fef08a]'
+                        : 'bg-[#161e2a] hover:bg-[#1d2736] border-white/10 text-[#94a3b8]'
+                    }`}
+                  >
+                    <User className="w-3.5 h-3.5" />
+                    <span>싱글플레이</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsMultiplayer(true);
+                      if (!roomCode.trim()) setRoomCode(generateRandomRoomCode());
+                    }}
+                    className={`min-h-[38px] px-3 py-1.5 rounded-lg border text-xs font-bold flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap ${
+                      isMultiplayer
+                        ? 'bg-[#132c2a] border-[#38f2c8] text-[#5df7d4]'
+                        : 'bg-[#161e2a] hover:bg-[#1d2736] border-white/10 text-[#94a3b8]'
+                    }`}
+                  >
+                    <Users className="w-3.5 h-3.5" />
+                    <span>멀티플레이</span>
+                  </button>
+                </div>
+
+                {isMultiplayer && (
+                  <div className="space-y-1 pt-0.5">
+                    <label className="block text-[11px] font-medium text-[#94a3b8]">
+                      방 코드 (친구에게 공유)
+                    </label>
+                    <div className="flex items-center gap-2">
+                      <input
+                        type="text"
+                        value={roomCode}
+                        maxLength={24}
+                        onChange={(e) =>
+                          setRoomCode(e.target.value.replace(/[^a-zA-Z0-9_-]/g, ''))
+                        }
+                        placeholder="예: PAW-1234"
+                        className="flex-1 min-h-[38px] px-3 py-1 rounded-lg bg-[#0d131c] border border-[#38f2c8]/40 text-sm font-mono-num font-bold tracking-wider text-[#5df7d4] placeholder:text-[#64748b] focus:outline-none focus:border-[#38f2c8]"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setRoomCode(generateRandomRoomCode())}
+                        className="min-h-[38px] px-3 py-1 rounded-lg bg-[#1c2736] hover:bg-[#263447] border border-white/12 text-xs font-semibold text-[#e2e8f0] flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                        title="새 코드 자동 생성"
+                      >
+                        <RefreshCw className="w-3.5 h-3.5" />
+                        <span>랜덤</span>
+                      </button>
+                    </div>
+                  </div>
                 )}
               </div>
 
-              <div className="grid grid-cols-2 gap-2">
-                <button
-                  type="button"
-                  onClick={() => setIsMultiplayer(false)}
-                  className={`min-h-[40px] px-3 py-2 rounded-lg border text-xs font-bold flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap ${
-                    !isMultiplayer
-                      ? 'bg-[#222d3e] border-[#facc15] text-[#fef08a]'
-                      : 'bg-[#161e2a] hover:bg-[#1d2736] border-white/10 text-[#94a3b8]'
-                  }`}
-                >
-                  <User className="w-3.5 h-3.5" />
-                  <span>싱글플레이 (혼자)</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    setIsMultiplayer(true);
-                    if (!roomCode.trim()) setRoomCode(generateRandomRoomCode());
-                  }}
-                  className={`min-h-[40px] px-3 py-2 rounded-lg border text-xs font-bold flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap ${
-                    isMultiplayer
-                      ? 'bg-[#132c2a] border-[#38f2c8] text-[#5df7d4]'
-                      : 'bg-[#161e2a] hover:bg-[#1d2736] border-white/10 text-[#94a3b8]'
-                  }`}
-                >
-                  <Users className="w-3.5 h-3.5" />
-                  <span>멀티플레이 (함께)</span>
-                </button>
+              {/* 4. Class Selection (8 Classes -> updates right 3D Model Preview & Sheet) */}
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="font-semibold text-[#cbd5e1]">시작 직업 선택</span>
+                  <span style={{ color: activeClass.accentHex }} className="font-bold">
+                    {activeClass.name} · {activeClass.catTitle}
+                  </span>
+                </div>
+                <div className="grid grid-cols-4 gap-1.5">
+                  {CLASS_CATALOG.map((cls) => {
+                    const isSelected = cls.id === selectedClass;
+                    return (
+                      <button
+                        key={cls.id}
+                        type="button"
+                        onClick={() => onPreviewClass(cls.id)}
+                        className={`group relative rounded-xl overflow-hidden border transition-all cursor-pointer flex flex-col text-left ${
+                          isSelected
+                            ? 'bg-[#1a2433] shadow-lg'
+                            : 'bg-[#131a24] hover:bg-[#192230] border-white/10 opacity-82 hover:opacity-100'
+                        }`}
+                        style={
+                          isSelected
+                            ? {
+                                borderColor: cls.accentHex,
+                                boxShadow: `0 0 0 1px ${cls.accentHex}70`,
+                              }
+                            : undefined
+                        }
+                      >
+                        <div className="relative w-full aspect-[4/4.4] bg-[#0e141d] overflow-hidden">
+                          <img
+                            src={cls.portraitUrl}
+                            alt={`${cls.name} 초상화`}
+                            className="absolute max-w-none transition-transform duration-200 group-hover:scale-105"
+                            style={{
+                              width: `${cls.portraitCrop.widthPct}%`,
+                              height: 'auto',
+                              left: `${cls.portraitCrop.leftPct}%`,
+                              top: `${cls.portraitCrop.topPct}%`,
+                            }}
+                          />
+                          <span
+                            className="absolute top-1 right-1 w-5 h-5 rounded-md bg-[#0e141d]/90 border border-white/15 flex items-center justify-center"
+                            aria-hidden="true"
+                          >
+                            {renderClassIcon(cls.id, cls.accentHex)}
+                          </span>
+                        </div>
+                        <div className="px-1 py-1 text-center">
+                          <span
+                            className="text-[11px] font-bold whitespace-nowrap"
+                            style={{ color: isSelected ? cls.accentHex : '#f3efe6' }}
+                          >
+                            {cls.name}
+                          </span>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
 
-              {isMultiplayer && (
-                <div className="space-y-1.5 pt-1">
-                  <label className="block text-[11px] font-medium text-[#94a3b8]">
-                    멀티플레이 방 코드 (친구에게 이 코드를 공유하세요)
-                  </label>
-                  <div className="flex items-center gap-2">
-                    <input
-                      type="text"
-                      value={roomCode}
-                      maxLength={24}
-                      onChange={(e) =>
-                        setRoomCode(e.target.value.replace(/[^a-zA-Z0-9_-]/g, ''))
-                      }
-                      placeholder="예: PAW-1234"
-                      className="flex-1 min-h-[40px] px-3 py-1.5 rounded-lg bg-[#0d131c] border border-[#38f2c8]/40 text-sm font-mono-num font-bold tracking-wider text-[#5df7d4] placeholder:text-[#64748b] focus:outline-none focus:border-[#38f2c8]"
-                    />
+              {/* 5. Auto-applied Logged-in Nickname & Submit ("만들기") */}
+              <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 pt-1">
+                <div className="flex-1 min-h-[42px] px-3.5 py-2 rounded-xl bg-[#121923] border border-white/12 flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <User className="w-4 h-4 text-[#7dd3fc] shrink-0" />
+                    <span className="text-xs text-[#94a3b8] shrink-0">플레이어 닉네임</span>
+                  </div>
+                  <span className="text-sm font-bold text-[#f7f3ea] truncate">
+                    {autoNickname}
+                  </span>
+                </div>
+
+                <button
+                  type="submit"
+                  className="min-h-[44px] px-7 py-2.5 rounded-xl bg-[#e6b43c] hover:bg-[#f2c652] active:scale-[0.98] text-[#17120a] font-extrabold text-sm tracking-wide transition-all cursor-pointer shadow-lg flex items-center justify-center gap-2 whitespace-nowrap"
+                >
+                  <Sparkles className="w-4 h-4" />
+                  <span>만들기</span>
+                </button>
+              </div>
+            </form>
+
+            {/* RIGHT COLUMN: 3D Model Preview + Top Model Sheet ("전개도 이미지") Selector */}
+            <div className="w-full h-[540px] lg:h-[620px] flex flex-col rounded-2xl bg-[#0e141e]/94 border border-white/14 shadow-2xl overflow-hidden">
+              {/* TOP BAR: View Switcher + Direct Model Sheet ("모델 전개도 이미지") Class Picker */}
+              <div className="px-4 py-3 bg-[#131b28] border-b border-white/10 space-y-2.5 shrink-0">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5">
                     <button
                       type="button"
-                      onClick={() => setRoomCode(generateRandomRoomCode())}
-                      className="min-h-[40px] px-3 py-1.5 rounded-lg bg-[#1c2736] hover:bg-[#263447] border border-white/12 text-xs font-semibold text-[#e2e8f0] flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
-                      title="새 코드 자동 생성"
+                      onClick={() => setPreviewTab('3d')}
+                      className={`px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap ${
+                        previewTab === '3d'
+                          ? 'bg-[#e6b43c] text-[#17120a]'
+                          : 'bg-[#1c2636] hover:bg-[#263449] text-[#cbd5e1] border border-white/10'
+                      }`}
                     >
-                      <RefreshCw className="w-3.5 h-3.5" />
-                      <span>랜덤</span>
+                      <Box className="w-3.5 h-3.5" />
+                      <span>3D 모델 미리보기</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => setPreviewTab('sheet')}
+                      className={`px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap ${
+                        previewTab === 'sheet'
+                          ? 'bg-[#38bdf8] text-[#081724]'
+                          : 'bg-[#1c2636] hover:bg-[#263449] text-[#cbd5e1] border border-white/10'
+                      }`}
+                    >
+                      <ImageIcon className="w-3.5 h-3.5" />
+                      <span>모델 전개도 이미지</span>
                     </button>
                   </div>
+
+                  <div className="flex items-center gap-2 text-xs">
+                    <span style={{ color: activeClass.accentHex }} className="font-extrabold">
+                      {activeClass.catTitle}
+                    </span>
+                    <span className="text-[#64748b]">·</span>
+                    <span className="text-[#94a3b8] text-[11px]">{activeClass.roleLabel}</span>
+                  </div>
                 </div>
-              )}
-            </div>
 
-            {/* 4. Class Selection (5 Classes with live 3D preview on the right) */}
-            <div className="space-y-1.5">
-              <div className="flex items-center justify-between text-xs">
-                <span className="font-semibold text-[#cbd5e1]">시작 직업</span>
-                <span style={{ color: activeClass.accentHex }} className="font-bold">
-                  {activeClass.name} · {activeClass.catTitle}
-                </span>
-              </div>
-              <div className="grid grid-cols-5 gap-1.5">
-                {CLASS_CATALOG.map((cls) => {
-                  const isSelected = cls.id === selectedClass;
-                  return (
-                    <button
-                      key={cls.id}
-                      type="button"
-                      onClick={() => onPreviewClass(cls.id)}
-                      className={`group relative rounded-xl overflow-hidden border transition-all cursor-pointer flex flex-col text-left ${
-                        isSelected
-                          ? 'bg-[#1a2433]/96 shadow-lg'
-                          : 'bg-[#131a24]/86 hover:bg-[#192230]/94 border-white/10 opacity-80 hover:opacity-100'
-                      }`}
-                      style={
-                        isSelected
-                          ? {
-                              borderColor: cls.accentHex,
-                              boxShadow: `0 0 0 1px ${cls.accentHex}70`,
-                            }
-                          : undefined
-                      }
-                    >
-                      <div className="relative w-full aspect-[4/4.4] bg-[#0e141d] overflow-hidden">
-                        <img
-                          src={cls.portraitUrl}
-                          alt={`${cls.name} 초상화`}
-                          className="absolute max-w-none transition-transform duration-200 group-hover:scale-105"
-                          style={{
-                            width: `${cls.portraitCrop.widthPct}%`,
-                            height: 'auto',
-                            left: `${cls.portraitCrop.leftPct}%`,
-                            top: `${cls.portraitCrop.topPct}%`,
-                          }}
+                {/* Top Model Turnaround Sheet ("전개도") Class Selector */}
+                <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+                  <span className="text-[11px] font-semibold text-[#94a3b8] shrink-0 mr-1">
+                    전개도 선택:
+                  </span>
+                  {CLASS_CATALOG.map((cls) => {
+                    const selected = cls.id === selectedClass;
+                    return (
+                      <button
+                        key={`sheet-pick-${cls.id}`}
+                        type="button"
+                        onClick={() => {
+                          onPreviewClass(cls.id);
+                          setPreviewTab('sheet');
+                        }}
+                        className={`flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[11px] font-bold transition-all cursor-pointer whitespace-nowrap shrink-0 ${
+                          selected && previewTab === 'sheet'
+                            ? 'bg-[#162b3d] border-[#38bdf8] text-[#e0f2fe]'
+                            : selected
+                              ? 'bg-[#1b2433] border-white/30 text-[#f8fafc]'
+                              : 'bg-[#151d29] hover:bg-[#1e293a] border-white/10 text-[#94a3b8]'
+                        }`}
+                      >
+                        <span
+                          className="w-2 h-2 rounded-full shrink-0"
+                          style={{ backgroundColor: cls.accentHex }}
                         />
-                        <span
-                          className="absolute top-1 right-1 w-5 h-5 rounded-md bg-[#0e141d]/85 border border-white/15 flex items-center justify-center"
-                          aria-hidden="true"
-                        >
-                          {renderClassIcon(cls.id, cls.accentHex)}
-                        </span>
+                        <span>{cls.name} 전개도</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* MAIN PREVIEW STAGE */}
+              <div className="relative flex-1 min-h-0 bg-[#0b1018]">
+                {previewTab === '3d' ? (
+                  <ClassModelPreview3D
+                    classId={selectedClass}
+                    accentHex={activeClass.accentHex}
+                  />
+                ) : (
+                  <div className="w-full h-full flex flex-col items-center justify-center p-3 sm:p-4 bg-[#f5efe2]">
+                    <img
+                      src={activeClass.portraitUrl}
+                      alt={`${activeClass.catTitle} 모델 전개도 이미지`}
+                      className="max-w-full max-h-full object-contain rounded-lg shadow-md"
+                    />
+                  </div>
+                )}
+
+                {previewTab === '3d' && (
+                  <div className="pointer-events-none absolute top-2.5 left-3 px-2.5 py-1 rounded-lg bg-[#0d131d]/86 border border-white/10 text-[11px] text-[#cbd5e1]">
+                    마우스 드래그 회전 · 휠 확대/축소
+                  </div>
+                )}
+              </div>
+
+              {/* BOTTOM CLASS SUMMARY & STAT BARS */}
+              <div className="px-4 py-3 bg-[#121925] border-t border-white/10 space-y-2 shrink-0">
+                <p className="text-xs text-[#cbd5e1] leading-snug">{activeClass.tagline}</p>
+                <div className="grid grid-cols-5 gap-2">
+                  {(
+                    [
+                      { key: 'hp', label: '체력', val: activeClass.statBars.hp, color: '#4ade80' },
+                      { key: 'atk', label: '공격', val: activeClass.statBars.atk, color: '#fb923c' },
+                      { key: 'spd', label: '속도', val: activeClass.statBars.spd, color: '#38bdf8' },
+                      { key: 'crit', label: '치명', val: activeClass.statBars.crit, color: '#facc15' },
+                      { key: 'util', label: '지원', val: activeClass.statBars.util, color: '#c084fc' },
+                    ] as const
+                  ).map((st) => (
+                    <div key={st.key} className="space-y-1">
+                      <div className="flex items-center justify-between text-[10px] font-mono-num">
+                        <span className="text-[#94a3b8]">{st.label}</span>
+                        <span className="font-bold text-[#e2e8f0]">{st.val}</span>
                       </div>
-                      <div className="px-1 py-1 text-center">
-                        <span
-                          className="text-[11px] font-bold whitespace-nowrap"
-                          style={{ color: isSelected ? cls.accentHex : '#f3efe6' }}
-                        >
-                          {cls.name}
-                        </span>
+                      <div className="h-1.5 rounded-full bg-[#1e2736] overflow-hidden">
+                        <div
+                          className="h-full rounded-full transition-all duration-300"
+                          style={{ width: `${st.val}%`, backgroundColor: st.color }}
+                        />
                       </div>
-                    </button>
-                  );
-                })}
+                    </div>
+                  ))}
+                </div>
               </div>
             </div>
-
-            {/* 5. Nickname & Submit ("만들기") */}
-            <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 pt-1">
-              <label className="relative flex-1 flex items-center">
-                <User className="w-4 h-4 text-[#94a3b8] absolute left-3 pointer-events-none" />
-                <input
-                  type="text"
-                  value={nickname}
-                  maxLength={20}
-                  onChange={(e) => setNickname(e.target.value)}
-                  placeholder="모험가 닉네임 입력"
-                  className="w-full min-h-[44px] pl-9 pr-3 py-2 rounded-xl bg-[#121923]/94 border border-white/15 text-sm font-semibold text-[#f7f3ea] placeholder:text-[#64748b] focus:outline-none focus:border-[#e6b43c]"
-                />
-              </label>
-
-              <button
-                type="submit"
-                className="min-h-[46px] px-7 py-2.5 rounded-xl bg-[#e6b43c] hover:bg-[#f2c652] active:scale-[0.98] text-[#17120a] font-extrabold text-sm tracking-wide transition-all cursor-pointer shadow-lg flex items-center justify-center gap-2 whitespace-nowrap"
-              >
-                <Sparkles className="w-4 h-4" />
-                <span>만들기</span>
-              </button>
-            </div>
-          </form>
+          </div>
         </div>
       )}
     </div>

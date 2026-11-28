@@ -9,6 +9,7 @@ import {
   HousingEdge,
   HousingKind,
   HousingMaterial,
+  SeedId,
 } from './types';
 import { ProceduralTexturePack } from './textures';
 
@@ -103,6 +104,7 @@ export interface PlacedHousingTile {
   isDoorOpen: boolean;
   doorAngle: number;
   doorPivot?: THREE.Group;
+  doorPivot2?: THREE.Group;
   // Three.js objects
   group: THREE.Group;
   visualGroup: THREE.Group;
@@ -110,7 +112,7 @@ export interface PlacedHousingTile {
   windowMats: THREE.MeshStandardMaterial[];
   selectionBox: THREE.LineSegments;
   porchLight?: THREE.PointLight;
-  // Auto Day/Night Interior Lighting Fixture elements (wall_torch / ceiling_light)
+  // Auto Day/Night Interior Lighting Fixture elements (wall_torch / ceiling_light / fireplace / garden_lantern / campfire_pit)
   fixtureLight?: THREE.PointLight;
   fixtureFlameGroup?: THREE.Group;
   fixtureGlowMats: THREE.MeshStandardMaterial[];
@@ -122,6 +124,14 @@ export interface PlacedHousingTile {
   damageOverlay: THREE.Mesh;
   damageOverlayMat: THREE.MeshBasicMaterial;
   ownerId?: string;
+  // Farming plot state
+  farmSeed?: SeedId | null;
+  farmProgress?: number;
+  farmWatered?: boolean;
+  farmSoilMat?: THREE.MeshStandardMaterial;
+  farmCropGroup?: THREE.Group;
+  // Mine-to-bag hit counter (workbench / cooking_counter / farm_plot)
+  mineHits?: number;
 }
 
 export interface HousingGhostRig {
@@ -151,31 +161,77 @@ export function canonicalizeEdge(
   return { gx, gz, edge };
 }
 
+export function isInteractiveDoorKind(kind: HousingKind): boolean {
+  return kind === 'door' || kind === 'fence_gate' || kind === 'double_gate';
+}
+
+export function isWallMountedKind(kind: HousingKind): boolean {
+  return kind === 'wall_torch' || kind === 'banner';
+}
+
 export function isWallKind(kind: HousingKind): boolean {
   return (
     kind === 'wall' ||
     kind === 'half_wall' ||
+    kind === 'gable_wall' ||
+    kind === 'arch_wall' ||
     kind === 'fence' ||
     kind === 'doorway' ||
     kind === 'door' ||
-    kind === 'window_wall'
+    kind === 'fence_gate' ||
+    kind === 'double_gate' ||
+    kind === 'window_wall' ||
+    kind === 'shutter_window'
   );
 }
 
 export function isTopCoverKind(kind: HousingKind): boolean {
-  return kind === 'ceiling' || kind === 'flat_roof' || kind === 'roof';
+  return kind === 'ceiling' || kind === 'flat_roof' || kind === 'roof' || kind === 'hip_roof';
+}
+
+export function isGroundDeckKind(kind: HousingKind): boolean {
+  return (
+    kind === 'floor' ||
+    kind === 'balcony' ||
+    kind === 'porch_stairs' ||
+    kind === 'bridge_deck' ||
+    kind === 'treehouse_deck' ||
+    kind === 'gazebo'
+  );
 }
 
 export function isWalkableTopKind(kind: HousingKind): boolean {
-  return kind === 'floor' || kind === 'ceiling' || kind === 'flat_roof';
+  return (
+    kind === 'floor' ||
+    kind === 'balcony' ||
+    kind === 'treehouse_deck' ||
+    kind === 'gazebo' ||
+    kind === 'ceiling' ||
+    kind === 'flat_roof'
+  );
 }
 
 export function isFixtureKind(kind: HousingKind): boolean {
-  return kind === 'wall_torch' || kind === 'ceiling_light';
+  return kind === 'wall_torch' || kind === 'banner' || kind === 'ceiling_light';
 }
 
 export function isFurnitureKind(kind: HousingKind): boolean {
-  return kind === 'bed' || kind === 'chair' || kind === 'table' || kind === 'cabinet';
+  return (
+    kind === 'bed' ||
+    kind === 'chair' ||
+    kind === 'sofa' ||
+    kind === 'table' ||
+    kind === 'cabinet' ||
+    kind === 'bookshelf' ||
+    kind === 'rug' ||
+    kind === 'fireplace' ||
+    kind === 'garden_lantern' ||
+    kind === 'planter' ||
+    kind === 'campfire_pit' ||
+    kind === 'farm_plot' ||
+    kind === 'cooking_counter' ||
+    kind === 'workbench'
+  );
 }
 
 export function getTileSlotKey(
@@ -192,10 +248,11 @@ export function getTileSlotKey(
   if (isFurnitureKind(kind)) {
     return `furn:${kind}:${gx},${gz},${level}${hSuffix}`;
   }
-  if (kind === 'wall_torch') {
+  if (isWallMountedKind(kind)) {
     const c = canonicalizeEdge(gx, gz, edge ?? 'n');
     const side = ((rotationStep % 2) + 2) % 2;
-    return `wfix:${c.gx},${c.gz},${level},${c.edge},${side}${hSuffix}`;
+    const prefix = kind === 'banner' ? 'wbann' : 'wfix';
+    return `${prefix}:${c.gx},${c.gz},${level},${c.edge},${side}${hSuffix}`;
   }
   if (kind === 'ceiling_light') {
     return `cfix:${gx},${gz},${level}${hSuffix}`;
@@ -205,7 +262,7 @@ export function getTileSlotKey(
     return `edge:${c.gx},${c.gz},${level},${c.edge}${hSuffix}`;
   }
   if (kind === 'pillar') return `pillar:${gx},${gz},${level}${hSuffix}`;
-  if (kind === 'floor') return `floor:${gx},${gz},${level}${hSuffix}`;
+  if (isGroundDeckKind(kind)) return `floor:${gx},${gz},${level}${hSuffix}`;
   if (isTopCoverKind(kind)) return `top:${gx},${gz},${level}${hSuffix}`;
   return `stairs:${gx},${gz},${level}${hSuffix}`;
 }
@@ -233,20 +290,16 @@ export function getTileWorldPose(
     };
   }
 
-  if (isWallKind(kind) || kind === 'wall_torch') {
+  if (isWallKind(kind) || isWallMountedKind(kind)) {
     const c = canonicalizeEdge(gx, gz, edge ?? 'n');
     const wx = c.gx * HOUSING_TILE_SIZE;
     const wz = c.gz * HOUSING_TILE_SIZE;
     const y = baseY + level * HOUSING_WALL_HEIGHT;
     const side = ((rotationStep % 2) + 2) % 2;
     if (c.edge === 'n') {
-      // Wall along X-axis at North edge of cell (c.gx, c.gz)
-      // side 0 -> local +Z points South (+Z), side 1 -> local +Z points North (-Z)
       const flip = side === 1 ? Math.PI : 0;
       return { x: wx, y, z: wz - half, rotationY: flip };
     } else {
-      // Wall along Z-axis at West edge of cell (c.gx, c.gz)
-      // side 0 -> local +Z points East (+X), side 1 -> local +Z points West (-X)
       const flip = side === 1 ? -Math.PI / 2 : Math.PI / 2;
       return { x: wx - half, y, z: wz, rotationY: flip };
     }
@@ -264,7 +317,7 @@ export function getTileWorldPose(
     };
   }
 
-  // floor or stairs sit at level's base elevation
+  // floor, decks, gazebo, porch_stairs, bridge_deck, treehouse_deck, or stairs sit at level's base elevation
   return {
     x: cx,
     y: baseY + level * HOUSING_WALL_HEIGHT,
@@ -276,7 +329,6 @@ export function getTileWorldPose(
 /**
  * Computes exact walkable top surface Y on a stairs tile for world position (px, pz).
  * Stairs local space: rises from +Z (y=0) to -Z (y=WALL_HEIGHT).
- * Uses exact Three.js Y-rotation inverse so 0°/90°/180°/270° and free rotations all ramp smoothly.
  */
 export function getStairsSurfaceY(tile: PlacedHousingTile, px: number, pz: number): number | null {
   const half = HOUSING_TILE_SIZE * 0.5;
@@ -292,6 +344,55 @@ export function getStairsSurfaceY(tile: PlacedHousingTile, px: number, pz: numbe
   }
   const t = THREE.MathUtils.clamp((half - localZ) / HOUSING_TILE_SIZE, 0, 1);
   return tile.y + t * HOUSING_WALL_HEIGHT + 0.05;
+}
+
+/**
+ * Unified walkable top-surface resolver for ALL modular housing tiles (floors, balconies,
+ * treehouse platforms, gazebos, arched bridges, porch half-stairs, ceilings, flat roofs, and stairs).
+ */
+export function getHousingTileWalkableY(
+  tile: PlacedHousingTile,
+  px: number,
+  pz: number,
+): number | null {
+  const half = HOUSING_TILE_SIZE * 0.5;
+  if (tile.kind === 'stairs') {
+    return getStairsSurfaceY(tile, px, pz);
+  }
+  if (tile.kind === 'porch_stairs') {
+    const dx = px - tile.x;
+    const dz = pz - tile.z;
+    const cos = Math.cos(tile.rotationY);
+    const sin = Math.sin(tile.rotationY);
+    const localX = dx * cos - dz * sin;
+    const localZ = dx * sin + dz * cos;
+    if (Math.abs(localX) > half + 0.16 || Math.abs(localZ) > half + 0.24) return null;
+    const t = THREE.MathUtils.clamp((half - localZ) / HOUSING_TILE_SIZE, 0, 1);
+    return tile.y + t * (HOUSING_WALL_HEIGHT * 0.5) + 0.04;
+  }
+  if (tile.kind === 'bridge_deck') {
+    const dx = px - tile.x;
+    const dz = pz - tile.z;
+    const cos = Math.cos(tile.rotationY);
+    const sin = Math.sin(tile.rotationY);
+    const localX = dx * cos - dz * sin;
+    const localZ = dx * sin + dz * cos;
+    if (Math.abs(localX) > half - 0.12 || Math.abs(localZ) > half + 0.2) return null;
+    const u = THREE.MathUtils.clamp(localZ / half, -1, 1);
+    return tile.y + 0.06 + Math.cos(u * Math.PI * 0.5) * 0.34;
+  }
+  const pad = half + 0.08;
+  if (Math.abs(px - tile.x) > pad || Math.abs(pz - tile.z) > pad) return null;
+  if (tile.kind === 'treehouse_deck') {
+    return tile.y + HOUSING_WALL_HEIGHT;
+  }
+  if (tile.kind === 'gazebo') {
+    return tile.y + 0.14;
+  }
+  if (isWalkableTopKind(tile.kind)) {
+    return tile.y;
+  }
+  return null;
 }
 
 /**
@@ -329,6 +430,165 @@ export function updateTileDamageVisual(tile: PlacedHousingTile, dt: number): voi
   } else {
     tile.damageOverlay.visible = false;
   }
+}
+
+/**
+ * Updates 3D soil moisture color and multi-stage crop meshes for a 'farm_plot' housing tile.
+ */
+export function updateFarmPlotVisual(tile: PlacedHousingTile): void {
+  if (tile.kind !== 'farm_plot') return;
+  if (tile.farmSoilMat) {
+    tile.farmSoilMat.color.setHex(tile.farmWatered ? 0x352216 : 0x5c3e2a);
+    tile.farmSoilMat.roughness = tile.farmWatered ? 0.68 : 0.94;
+  }
+  const cropGroup = tile.farmCropGroup;
+  if (!cropGroup) return;
+
+  const seed = tile.farmSeed ?? null;
+  const progress = Math.max(0, Math.min(1, tile.farmProgress ?? 0));
+  const stage = !seed ? -1 : progress >= 1 ? 3 : progress >= 0.55 ? 2 : progress >= 0.2 ? 1 : 0;
+  const renderKey = `${seed ?? 'empty'}:${stage}`;
+  if (cropGroup.userData.lastCropKey === renderKey) return;
+  cropGroup.userData.lastCropKey = renderKey;
+
+  while (cropGroup.children.length > 0) {
+    const child = cropGroup.children.pop()!;
+    child.traverse((obj) => {
+      if ((obj as THREE.Mesh).isMesh) {
+        const m = obj as THREE.Mesh;
+        m.geometry?.dispose();
+        if (Array.isArray(m.material)) {
+          m.material.forEach((mat) => mat.dispose());
+        } else {
+          m.material?.dispose();
+        }
+      }
+    });
+  }
+
+  if (!seed || stage < 0) return;
+
+  const offsets: Array<[number, number]> = [
+    [-0.5, -0.5],
+    [0, -0.5],
+    [0.5, -0.5],
+    [-0.5, 0],
+    [0, 0],
+    [0.5, 0],
+    [-0.5, 0.5],
+    [0, 0.5],
+    [0.5, 0.5],
+  ];
+
+  const moundMat = new THREE.MeshStandardMaterial({ color: 0x3d281a, roughness: 0.95 });
+  const sproutMat = new THREE.MeshStandardMaterial({ color: 0x65a30d, roughness: 0.8 });
+  const leafMat = new THREE.MeshStandardMaterial({ color: 0x2e7d32, roughness: 0.82 });
+
+  for (const [ox, oz] of offsets) {
+    const spot = new THREE.Group();
+    spot.position.set(ox, 0.2, oz);
+
+    const mound = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.19, 0.06, 7), moundMat.clone());
+    mound.position.y = 0.02;
+    spot.add(mound);
+
+    if (stage === 0) {
+      const seedPellet = new THREE.Mesh(
+        new THREE.SphereGeometry(0.045, 6, 5),
+        new THREE.MeshStandardMaterial({
+          color: seed === 'carrot_seed' ? 0xd97706 : seed === 'berry_seed' ? 0xbe185d : 0xeab308,
+          roughness: 0.7,
+        }),
+      );
+      seedPellet.position.y = 0.065;
+      spot.add(seedPellet);
+    } else if (stage === 1) {
+      for (const tilt of [-0.32, 0.32]) {
+        const leaf = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.14, 0.08), sproutMat.clone());
+        leaf.position.set(tilt * 0.14, 0.1, 0);
+        leaf.rotation.z = tilt;
+        spot.add(leaf);
+      }
+    } else if (stage === 2) {
+      if (seed === 'carrot_seed') {
+        for (let k = 0; k < 3; k++) {
+          const ang = (k / 3) * Math.PI * 2;
+          const frond = new THREE.Mesh(new THREE.ConeGeometry(0.06, 0.24, 5), leafMat.clone());
+          frond.position.set(Math.cos(ang) * 0.04, 0.15, Math.sin(ang) * 0.04);
+          frond.rotation.z = Math.cos(ang) * 0.35;
+          spot.add(frond);
+        }
+      } else if (seed === 'berry_seed') {
+        const bush = new THREE.Mesh(new THREE.DodecahedronGeometry(0.15, 0), leafMat.clone());
+        bush.position.y = 0.16;
+        spot.add(bush);
+      } else {
+        for (let k = -1; k <= 1; k++) {
+          const stalk = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.024, 0.32, 5), sproutMat.clone());
+          stalk.position.set(k * 0.06, 0.19, (k % 2) * 0.04);
+          spot.add(stalk);
+        }
+      }
+    } else {
+      // Stage 3: Ready to harvest!
+      if (seed === 'carrot_seed') {
+        const root = new THREE.Mesh(
+          new THREE.ConeGeometry(0.08, 0.18, 7),
+          new THREE.MeshStandardMaterial({ color: 0xf97316, roughness: 0.55 }),
+        );
+        root.rotation.x = Math.PI;
+        root.position.y = 0.08;
+        spot.add(root);
+        for (let k = 0; k < 4; k++) {
+          const ang = (k / 4) * Math.PI * 2;
+          const frond = new THREE.Mesh(new THREE.ConeGeometry(0.065, 0.28, 5), leafMat.clone());
+          frond.position.set(Math.cos(ang) * 0.045, 0.22, Math.sin(ang) * 0.045);
+          frond.rotation.z = Math.cos(ang) * 0.38;
+          spot.add(frond);
+        }
+      } else if (seed === 'berry_seed') {
+        const bush = new THREE.Mesh(new THREE.DodecahedronGeometry(0.2, 0), leafMat.clone());
+        bush.position.y = 0.22;
+        spot.add(bush);
+        const berryMat = new THREE.MeshStandardMaterial({
+          color: 0xe11d48,
+          emissive: 0x4c0519,
+          emissiveIntensity: 0.35,
+          roughness: 0.38,
+        });
+        for (const [bx, by, bz] of [
+          [-0.1, 0.28, 0.11],
+          [0.11, 0.25, 0.09],
+          [0.02, 0.34, -0.1],
+        ]) {
+          const berry = new THREE.Mesh(new THREE.SphereGeometry(0.048, 6, 6), berryMat.clone());
+          berry.position.set(bx, by, bz);
+          spot.add(berry);
+        }
+      } else {
+        const wheatMat = new THREE.MeshStandardMaterial({
+          color: 0xfacc15,
+          emissive: 0x713f12,
+          emissiveIntensity: 0.25,
+          roughness: 0.65,
+        });
+        for (let k = -1; k <= 1; k++) {
+          const stalk = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.024, 0.44, 5), wheatMat.clone());
+          stalk.position.set(k * 0.07, 0.25, (k % 2) * 0.04);
+          stalk.rotation.z = k * 0.1;
+          spot.add(stalk);
+          const head = new THREE.Mesh(new THREE.CapsuleGeometry(0.036, 0.14, 3, 5), wheatMat.clone());
+          head.position.set(k * 0.09, 0.48, (k % 2) * 0.04);
+          spot.add(head);
+        }
+      }
+    }
+
+    cropGroup.add(spot);
+  }
+  moundMat.dispose();
+  sproutMat.dispose();
+  leafMat.dispose();
 }
 
 interface MaterialPalette {
@@ -521,6 +781,57 @@ export class HousingLibrary {
       }),
     );
 
+    // Forest Log Cabin Bark Framing + Moss Stone Base + Pine Shingle Roof
+    const forestLogBark = this.track(
+      new THREE.MeshStandardMaterial({
+        map: textures.treeBark,
+        bumpMap: textures.housingBeamBump,
+        bumpScale: 0.044,
+        color: 0x7b5639,
+        roughness: 0.89,
+        metalness: 0.02,
+        envMapIntensity: 0.45,
+      }),
+    );
+
+    const forestHoneyPlank = this.track(
+      new THREE.MeshStandardMaterial({
+        map: textures.housingTimber,
+        bumpMap: textures.housingTimberBump,
+        bumpScale: 0.032,
+        roughnessMap: textures.housingTimberRough,
+        color: 0xc59a68,
+        roughness: 0.84,
+        metalness: 0.02,
+        envMapIntensity: 0.5,
+      }),
+    );
+
+    const forestMossRoof = this.track(
+      new THREE.MeshStandardMaterial({
+        map: textures.housingRoofTile,
+        bumpMap: textures.housingRoofTileBump,
+        bumpScale: 0.048,
+        color: 0x3f6e4f,
+        roughness: 0.8,
+        metalness: 0.05,
+        envMapIntensity: 0.55,
+      }),
+    );
+
+    const forestMossStone = this.track(
+      new THREE.MeshStandardMaterial({
+        map: textures.housingStone,
+        bumpMap: textures.housingStoneBump,
+        bumpScale: 0.046,
+        roughnessMap: textures.housingStoneRough,
+        color: 0x73856b,
+        roughness: 0.91,
+        metalness: 0.03,
+        envMapIntensity: 0.45,
+      }),
+    );
+
     this.palettes = {
       wood: {
         primary: woodPlank,
@@ -529,6 +840,14 @@ export class HousingLibrary {
         roof: woodRoof,
         accent: this.brassMat,
         base: woodBeam,
+      },
+      forest_log: {
+        primary: forestHoneyPlank,
+        frame: forestLogBark,
+        floor: forestHoneyPlank,
+        roof: forestMossRoof,
+        accent: this.brassMat,
+        base: forestMossStone,
       },
       stone: {
         primary: stoneBlock,
@@ -663,10 +982,13 @@ export class HousingLibrary {
     visualGroup: THREE.Group;
     porchLightPos?: THREE.Vector3;
     doorPivot?: THREE.Group;
+    doorPivot2?: THREE.Group;
     fixtureLightPos?: THREE.Vector3;
     fixtureFlameGroup?: THREE.Group;
     fixtureGlowMats: THREE.MeshStandardMaterial[];
     fixtureHaloMesh?: THREE.Mesh;
+    farmSoilMat?: THREE.MeshStandardMaterial;
+    farmCropGroup?: THREE.Group;
     bounds: { size: THREE.Vector3; center: THREE.Vector3 };
   } {
     const visualGroup = new THREE.Group();
@@ -679,6 +1001,7 @@ export class HousingLibrary {
     const halfW = W * 0.5; // 1.497
     let porchLightPos: THREE.Vector3 | undefined;
     let doorPivot: THREE.Group | undefined;
+    let doorPivot2: THREE.Group | undefined;
     const fixtureGlowMats: THREE.MeshStandardMaterial[] = [];
 
     // ---------------- FLOOR TILE (Seamless Auto-Merge across same material & color) ----------------
@@ -2425,6 +2748,1239 @@ export class HousingLibrary {
       };
     }
 
+    // ---------------- BALCONY DECK (난간 발코니 덱) ----------------
+    if (kind === 'balcony') {
+      const slab = new THREE.Mesh(
+        this.track(applyContinuousBoxUVs(new THREE.BoxGeometry(W, 0.2, W), 0, -0.1, 0)),
+        pal.floor,
+      );
+      slab.position.set(0, -0.1, 0);
+      visualGroup.add(slab);
+
+      if (level === 0) {
+        const plinth = new THREE.Mesh(
+          this.track(applyContinuousBoxUVs(new THREE.BoxGeometry(S - 0.18, 1.5, S - 0.18), 0, -0.96, 0)),
+          pal.base,
+        );
+        plinth.position.set(0, -0.96, 0);
+        visualGroup.add(plinth);
+      }
+
+      // Front (+Z) carved railing balustrade with corner newel posts
+      for (const px of [-halfW + 0.12, 0, halfW - 0.12]) {
+        const post = new THREE.Mesh(this.track(new THREE.BoxGeometry(0.16, 1.05, 0.16)), pal.frame);
+        post.position.set(px, 0.525, halfW - 0.11);
+        visualGroup.add(post);
+
+        const cap = new THREE.Mesh(this.track(new THREE.BoxGeometry(0.21, 0.08, 0.21)), pal.accent);
+        cap.position.set(px, 1.08, halfW - 0.11);
+        visualGroup.add(cap);
+      }
+      const topRail = new THREE.Mesh(
+        this.track(new THREE.BoxGeometry(W - 0.08, 0.1, 0.14)),
+        pal.frame,
+      );
+      topRail.position.set(0, 0.98, halfW - 0.11);
+      visualGroup.add(topRail);
+
+      const botRail = new THREE.Mesh(
+        this.track(new THREE.BoxGeometry(W - 0.14, 0.08, 0.11)),
+        pal.frame,
+      );
+      botRail.position.set(0, 0.14, halfW - 0.11);
+      visualGroup.add(botRail);
+
+      for (let i = -5; i <= 5; i++) {
+        if (Math.abs(i) === 0 || Math.abs(i) === 5) continue;
+        const baluster = new THREE.Mesh(
+          this.track(new THREE.BoxGeometry(0.08, 0.76, 0.07)),
+          pal.primary,
+        );
+        baluster.position.set(i * 0.25, 0.56, halfW - 0.11);
+        visualGroup.add(baluster);
+      }
+
+      return {
+        visualGroup,
+        fixtureGlowMats,
+        bounds: {
+          size: new THREE.Vector3(S + 0.04, 1.24, S + 0.04),
+          center: new THREE.Vector3(0, 0.48, 0),
+        },
+      };
+    }
+
+    // ---------------- PORCH HALF STAIRS (현관 반계단: 0 -> 1.35m) ----------------
+    if (kind === 'porch_stairs') {
+      const halfH = H * 0.5; // 1.35m
+      const stepCount = 6;
+      const stepH = halfH / stepCount;
+      const stepD = S / stepCount;
+      const stairW = S - 0.22;
+
+      for (let i = 0; i < stepCount; i++) {
+        const topY = (i + 1) * stepH;
+        const cz = half - (i + 0.5) * stepD;
+        const tread = new THREE.Mesh(
+          this.track(new THREE.BoxGeometry(stairW, topY, stepD - 0.01)),
+          pal.floor,
+        );
+        tread.position.set(0, topY * 0.5, cz);
+        visualGroup.add(tread);
+
+        const nose = new THREE.Mesh(
+          this.track(new THREE.BoxGeometry(stairW + 0.04, 0.055, 0.07)),
+          pal.frame,
+        );
+        nose.position.set(0, topY - 0.02, cz + stepD * 0.45);
+        visualGroup.add(nose);
+      }
+
+      const diagLen = Math.hypot(S - 0.08, halfH - 0.05);
+      const pitch = Math.atan2(halfH, S);
+      for (const sx of [-stairW * 0.5 - 0.06, stairW * 0.5 + 0.06]) {
+        const handrail = new THREE.Mesh(
+          this.track(new THREE.BoxGeometry(0.09, 0.09, diagLen + 0.04)),
+          pal.frame,
+        );
+        handrail.position.set(sx, halfH * 0.5 + 0.68, 0);
+        handrail.rotation.x = pitch;
+        visualGroup.add(handrail);
+
+        const lowPost = new THREE.Mesh(this.track(new THREE.BoxGeometry(0.14, 0.85, 0.14)), pal.frame);
+        lowPost.position.set(sx, 0.42, half - 0.14);
+        visualGroup.add(lowPost);
+
+        const hiPost = new THREE.Mesh(this.track(new THREE.BoxGeometry(0.14, 0.85, 0.14)), pal.frame);
+        hiPost.position.set(sx, halfH + 0.34, -half + 0.14);
+        visualGroup.add(hiPost);
+      }
+
+      return {
+        visualGroup,
+        fixtureGlowMats,
+        bounds: {
+          size: new THREE.Vector3(S + 0.04, halfH + 0.85, S + 0.04),
+          center: new THREE.Vector3(0, halfH * 0.5 + 0.36, 0),
+        },
+      };
+    }
+
+    // ---------------- ARCHED WOODEN/STONE BRIDGE DECK (아치형 다리 덱) ----------------
+    if (kind === 'bridge_deck') {
+      const segs = 10;
+      const segD = S / segs;
+      const bridgeW = S - 0.28;
+      for (let i = 0; i < segs; i++) {
+        const cz = -half + (i + 0.5) * segD;
+        const u = cz / half;
+        const archY = Math.cos(u * Math.PI * 0.5) * 0.34;
+        const plank = new THREE.Mesh(
+          this.track(applyContinuousBoxUVs(new THREE.BoxGeometry(bridgeW, 0.16, segD - 0.015), 0, archY, cz)),
+          pal.floor,
+        );
+        plank.position.set(0, archY - 0.02, cz);
+        plank.rotation.x = Math.sin(u * Math.PI * 0.5) * 0.21;
+        visualGroup.add(plank);
+      }
+
+      for (const sx of [-bridgeW * 0.5 + 0.06, bridgeW * 0.5 - 0.06]) {
+        for (const pz of [-half + 0.14, 0, half - 0.14]) {
+          const u = pz / half;
+          const archY = Math.cos(u * Math.PI * 0.5) * 0.34;
+          const post = new THREE.Mesh(this.track(new THREE.BoxGeometry(0.14, 1.02, 0.14)), pal.frame);
+          post.position.set(sx, archY + 0.45, pz);
+          visualGroup.add(post);
+
+          const stilt = new THREE.Mesh(this.track(new THREE.BoxGeometry(0.16, 1.3, 0.16)), pal.base);
+          stilt.position.set(sx, archY - 0.68, pz);
+          visualGroup.add(stilt);
+        }
+        const rail = new THREE.Mesh(this.track(new THREE.BoxGeometry(0.1, 0.09, W - 0.12)), pal.frame);
+        rail.position.set(sx, 1.05, 0);
+        visualGroup.add(rail);
+      }
+
+      return {
+        visualGroup,
+        fixtureGlowMats,
+        bounds: {
+          size: new THREE.Vector3(S + 0.04, 1.4, S + 0.04),
+          center: new THREE.Vector3(0, 0.52, 0),
+        },
+      };
+    }
+
+    // ---------------- TREEHOUSE ELEVATED PLATFORM (트리하우스 플랫폼) ----------------
+    if (kind === 'treehouse_deck') {
+      const deckY = H; // Top deck sits cleanly at +2.7m so normal stairs connect seamlessly!
+      const deckSlab = new THREE.Mesh(
+        this.track(applyContinuousBoxUVs(new THREE.BoxGeometry(W, 0.22, W), 0, deckY - 0.11, 0)),
+        pal.floor,
+      );
+      deckSlab.position.set(0, deckY - 0.11, 0);
+      visualGroup.add(deckSlab);
+
+      // Four rugged living tree-trunk corner stilts + diagonal knee braces + leafy bough accents
+      const leafMat = this.track(
+        new THREE.MeshStandardMaterial({ color: 0x3b763f, roughness: 0.86, metalness: 0.02 }),
+      );
+      for (const sx of [-halfW + 0.24, halfW - 0.24]) {
+        for (const sz of [-halfW + 0.24, halfW - 0.24]) {
+          const trunk = new THREE.Mesh(
+            this.track(new THREE.CylinderGeometry(0.19, 0.26, deckY + 0.9, 8)),
+            pal.frame,
+          );
+          trunk.position.set(sx, (deckY - 0.9) * 0.5 + 0.45, sz);
+          visualGroup.add(trunk);
+
+          const footing = new THREE.Mesh(
+            this.track(new THREE.CylinderGeometry(0.3, 0.36, 0.45, 7)),
+            pal.base,
+          );
+          footing.position.set(sx, -0.15, sz);
+          visualGroup.add(footing);
+
+          const brace = new THREE.Mesh(
+            this.track(new THREE.BoxGeometry(0.11, 0.95, 0.11)),
+            pal.frame,
+          );
+          brace.position.set(sx * 0.72, deckY - 0.56, sz * 0.72);
+          brace.rotation.z = sx > 0 ? 0.65 : -0.65;
+          visualGroup.add(brace);
+
+          const foliage = new THREE.Mesh(
+            this.track(new THREE.IcosahedronGeometry(0.46, 0)),
+            leafMat,
+          );
+          foliage.position.set(sx * 1.08, deckY - 0.42, sz * 1.08);
+          visualGroup.add(foliage);
+        }
+      }
+      // Cross floor joists under deck
+      for (const jz of [-0.95, 0, 0.95]) {
+        const joist = new THREE.Mesh(this.track(new THREE.BoxGeometry(W - 0.18, 0.16, 0.14)), pal.frame);
+        joist.position.set(0, deckY - 0.28, jz);
+        visualGroup.add(joist);
+      }
+
+      return {
+        visualGroup,
+        fixtureGlowMats,
+        bounds: {
+          size: new THREE.Vector3(S + 0.12, deckY + 0.3, S + 0.12),
+          center: new THREE.Vector3(0, deckY * 0.5, 0),
+        },
+      };
+    }
+
+    // ---------------- GABLE WALL (삼각 박공벽) ----------------
+    if (kind === 'gable_wall') {
+      const peakH = 1.55;
+      const gShape = new THREE.Shape();
+      gShape.moveTo(-halfW, 0);
+      gShape.lineTo(halfW, 0);
+      gShape.lineTo(0, peakH);
+      gShape.closePath();
+
+      const gGeo = this.track(
+        new THREE.ExtrudeGeometry(gShape, { depth: coreD, bevelEnabled: false }),
+      );
+      gGeo.translate(0, 0, -coreD * 0.5);
+      const gableMesh = new THREE.Mesh(gGeo, pal.primary);
+      visualGroup.add(gableMesh);
+
+      const baseBeam = new THREE.Mesh(
+        this.track(applyContinuousBoxUVs(new THREE.BoxGeometry(wallExtW, 0.16, topD), wallExtCx, 0.08, 0)),
+        pal.frame,
+      );
+      baseBeam.position.set(wallExtCx, 0.08, 0);
+      visualGroup.add(baseBeam);
+
+      const kingPost = new THREE.Mesh(
+        this.track(new THREE.BoxGeometry(0.14, peakH - 0.15, postD)),
+        pal.frame,
+      );
+      kingPost.position.set(0, peakH * 0.5, 0);
+      visualGroup.add(kingPost);
+
+      const slopeLen = Math.hypot(halfW, peakH);
+      const slopeAng = Math.atan2(peakH, halfW);
+      for (const side of [-1, 1] as const) {
+        const rafter = new THREE.Mesh(
+          this.track(new THREE.BoxGeometry(slopeLen + 0.08, 0.14, postD)),
+          pal.frame,
+        );
+        rafter.position.set(side * halfW * 0.5, peakH * 0.5 + 0.02, 0);
+        rafter.rotation.z = -side * slopeAng;
+        visualGroup.add(rafter);
+      }
+
+      return {
+        visualGroup,
+        fixtureGlowMats,
+        bounds: {
+          size: new THREE.Vector3(S + 0.08, peakH + 0.14, 0.36),
+          center: new THREE.Vector3(0, peakH * 0.5, 0),
+        },
+      };
+    }
+
+    // ---------------- ARCHED COLONNADE WALL (아치 회랑벽) ----------------
+    if (kind === 'arch_wall') {
+      const archInnerX = 0.92;
+      const sideOuterL = mLeft ? -half : -halfW + postW + 0.002;
+      const sideOuterR = mRight ? half : halfW - postW - 0.002;
+      const colH = H - topH - 0.02;
+
+      for (const [minX, maxX] of [
+        [sideOuterL, -archInnerX],
+        [archInnerX, sideOuterR],
+      ] as const) {
+        const sw = Math.max(0.14, maxX - minX);
+        const cx = (minX + maxX) * 0.5;
+        const pier = new THREE.Mesh(
+          this.track(applyContinuousBoxUVs(new THREE.BoxGeometry(sw, colH, coreD), cx, colH * 0.5, 0)),
+          pal.primary,
+        );
+        pier.position.set(cx, colH * 0.5, 0);
+        visualGroup.add(pier);
+
+        if (!mDown) {
+          const baseSkirt = new THREE.Mesh(
+            this.track(applyContinuousBoxUVs(new THREE.BoxGeometry(sw, baseH, baseD), cx, baseH * 0.5, 0)),
+            pal.base,
+          );
+          baseSkirt.position.set(cx, baseH * 0.5, 0);
+          visualGroup.add(baseSkirt);
+        }
+      }
+
+      // Upper arch spandrel & keystone lintel
+      const spandrel = new THREE.Mesh(
+        this.track(applyContinuousBoxUVs(new THREE.BoxGeometry(archInnerX * 2 + 0.1, 0.44, coreD), 0, H - topH - 0.22, 0)),
+        pal.primary,
+      );
+      spandrel.position.set(0, H - topH - 0.22, 0);
+      visualGroup.add(spandrel);
+
+      for (const side of [-1, 1] as const) {
+        const knee = new THREE.Mesh(
+          this.track(new THREE.BoxGeometry(0.62, 0.2, postD)),
+          pal.frame,
+        );
+        knee.position.set(side * 0.72, H - topH - 0.56, 0);
+        knee.rotation.z = side * 0.58;
+        visualGroup.add(knee);
+      }
+
+      if (!mUp) {
+        const topBeam = new THREE.Mesh(
+          this.track(applyContinuousBoxUVs(new THREE.BoxGeometry(wallExtW, topH, topD), wallExtCx, H - topH * 0.5, 0)),
+          pal.frame,
+        );
+        topBeam.position.set(wallExtCx, H - topH * 0.5, 0);
+        visualGroup.add(topBeam);
+      }
+
+      if (!mLeft) {
+        const post = new THREE.Mesh(
+          this.track(new THREE.BoxGeometry(postW, colH, postD)),
+          pal.frame,
+        );
+        post.position.set(-postCenterX, colH * 0.5, 0);
+        visualGroup.add(post);
+      }
+      if (!mRight) {
+        const post = new THREE.Mesh(
+          this.track(new THREE.BoxGeometry(postW, colH, postD)),
+          pal.frame,
+        );
+        post.position.set(postCenterX, colH * 0.5, 0);
+        visualGroup.add(post);
+      }
+
+      return {
+        visualGroup,
+        fixtureGlowMats,
+        bounds: {
+          size: new THREE.Vector3(S + 0.08, H + 0.06, 0.36),
+          center: new THREE.Vector3(0, H * 0.5, 0),
+        },
+      };
+    }
+
+    // ---------------- HIP PYRAMID ROOF (사각 모임지붕) ----------------
+    if (kind === 'hip_roof') {
+      const hipH = 1.75;
+      const baseBeam = new THREE.Mesh(
+        this.track(applyContinuousBoxUVs(new THREE.BoxGeometry(S + 0.24, 0.16, S + 0.24), 0, 0.08, 0)),
+        pal.frame,
+      );
+      baseBeam.position.set(0, 0.08, 0);
+      visualGroup.add(baseBeam);
+
+      const pyramid = new THREE.Mesh(
+        this.track(new THREE.ConeGeometry((S + 0.32) * 0.72, hipH, 4)),
+        pal.roof,
+      );
+      pyramid.rotation.y = Math.PI / 4;
+      pyramid.position.set(0, hipH * 0.5 + 0.12, 0);
+      visualGroup.add(pyramid);
+
+      const finial = new THREE.Mesh(
+        this.track(new THREE.OctahedronGeometry(0.18, 0)),
+        pal.accent,
+      );
+      finial.position.set(0, hipH + 0.18, 0);
+      visualGroup.add(finial);
+
+      return {
+        visualGroup,
+        fixtureGlowMats,
+        bounds: {
+          size: new THREE.Vector3(S + 0.32, hipH + 0.36, S + 0.32),
+          center: new THREE.Vector3(0, hipH * 0.5, 0),
+        },
+      };
+    }
+
+    // ---------------- FOREST GAZEBO PAVILION (숲속 정자 파빌리온) ----------------
+    if (kind === 'gazebo') {
+      const baseStep = new THREE.Mesh(
+        this.track(applyContinuousBoxUVs(new THREE.BoxGeometry(S + 0.16, 0.28, S + 0.16), 0, 0.02, 0)),
+        pal.base,
+      );
+      baseStep.position.set(0, 0.02, 0);
+      visualGroup.add(baseStep);
+
+      const deck = new THREE.Mesh(
+        this.track(applyContinuousBoxUVs(new THREE.BoxGeometry(W - 0.12, 0.08, W - 0.12), 0, 0.15, 0)),
+        pal.floor,
+      );
+      deck.position.set(0, 0.15, 0);
+      visualGroup.add(deck);
+
+      // 4 Carved Corner Pillars + Back Bench
+      for (const sx of [-1.22, 1.22]) {
+        for (const sz of [-1.22, 1.22]) {
+          const post = new THREE.Mesh(this.track(new THREE.CylinderGeometry(0.13, 0.16, 2.55, 8)), pal.frame);
+          post.position.set(sx, 1.42, sz);
+          visualGroup.add(post);
+
+          const plinth = new THREE.Mesh(this.track(new THREE.BoxGeometry(0.36, 0.24, 0.36)), pal.base);
+          plinth.position.set(sx, 0.26, sz);
+          visualGroup.add(plinth);
+        }
+      }
+
+      // Side & back waist rails (front +Z open for walking in!)
+      for (const sx of [-1.22, 1.22]) {
+        const sideRail = new THREE.Mesh(this.track(new THREE.BoxGeometry(0.1, 0.1, 2.34)), pal.frame);
+        sideRail.position.set(sx, 0.96, 0);
+        visualGroup.add(sideRail);
+      }
+      const backBench = new THREE.Mesh(this.track(new THREE.BoxGeometry(1.9, 0.12, 0.48)), pal.floor);
+      backBench.position.set(0, 0.56, -1.04);
+      visualGroup.add(backBench);
+      const benchBack = new THREE.Mesh(this.track(new THREE.BoxGeometry(1.9, 0.42, 0.08)), pal.frame);
+      benchBack.position.set(0, 0.85, -1.24);
+      visualGroup.add(benchBack);
+
+      // Double-tiered pagoda/gazebo hip roof
+      const eaveRim = new THREE.Mesh(this.track(new THREE.BoxGeometry(S + 0.34, 0.16, S + 0.34)), pal.frame);
+      eaveRim.position.set(0, 2.72, 0);
+      visualGroup.add(eaveRim);
+
+      const lowerRoof = new THREE.Mesh(this.track(new THREE.ConeGeometry(2.58, 1.05, 4)), pal.roof);
+      lowerRoof.rotation.y = Math.PI / 4;
+      lowerRoof.position.set(0, 3.26, 0);
+      visualGroup.add(lowerRoof);
+
+      const upperRoof = new THREE.Mesh(this.track(new THREE.ConeGeometry(1.42, 0.92, 4)), pal.roof);
+      upperRoof.rotation.y = Math.PI / 4;
+      upperRoof.position.set(0, 4.02, 0);
+      visualGroup.add(upperRoof);
+
+      const finial = new THREE.Mesh(this.track(new THREE.OctahedronGeometry(0.2, 0)), pal.accent);
+      finial.position.set(0, 4.58, 0);
+      visualGroup.add(finial);
+
+      return {
+        visualGroup,
+        fixtureGlowMats,
+        bounds: {
+          size: new THREE.Vector3(S + 0.36, 4.68, S + 0.36),
+          center: new THREE.Vector3(0, 2.28, 0),
+        },
+      };
+    }
+
+    // ---------------- FENCE GATE (울타리 쪽문 · F키 개폐) ----------------
+    if (kind === 'fence_gate') {
+      const postH = 1.68;
+      const jambX = 0.72;
+      const sideSpan = Math.max(0.2, halfW - jambX - 0.06);
+      for (const side of [-1, 1] as const) {
+        const post = new THREE.Mesh(this.track(new THREE.BoxGeometry(0.22, postH, 0.26 - ax)), pal.frame);
+        post.position.set(side * jambX, postH * 0.5, 0);
+        visualGroup.add(post);
+
+        const cap = new THREE.Mesh(this.track(new THREE.OctahedronGeometry(0.11, 0)), pal.accent);
+        cap.position.set(side * jambX, postH + 0.06, 0);
+        visualGroup.add(cap);
+
+        const wingCx = side * (jambX + 0.08 + sideSpan * 0.5);
+        for (const ry of [0.54, 1.18]) {
+          const rail = new THREE.Mesh(
+            this.track(new THREE.BoxGeometry(sideSpan, 0.12, 0.15 - ax)),
+            pal.frame,
+          );
+          rail.position.set(wingCx, ry, 0);
+          visualGroup.add(rail);
+        }
+        const curb = new THREE.Mesh(
+          this.track(new THREE.BoxGeometry(sideSpan + 0.08, 0.28, 0.3 - ax)),
+          pal.base,
+        );
+        curb.position.set(wingCx, 0.14, 0);
+        visualGroup.add(curb);
+      }
+
+      doorPivot = new THREE.Group();
+      doorPivot.position.set(-0.62, 0.14, 0);
+      const gateW = 1.24;
+      for (const ry of [0.36, 0.98]) {
+        const bar = new THREE.Mesh(this.track(new THREE.BoxGeometry(gateW, 0.1, 0.1)), pal.frame);
+        bar.position.set(gateW * 0.5, ry, 0);
+        doorPivot.add(bar);
+      }
+      const brace = new THREE.Mesh(this.track(new THREE.BoxGeometry(1.18, 0.08, 0.08)), this.ironMat);
+      brace.position.set(gateW * 0.5, 0.67, 0);
+      brace.rotation.z = 0.45;
+      doorPivot.add(brace);
+      for (let i = 0; i < 4; i++) {
+        const picket = new THREE.Mesh(this.track(new THREE.BoxGeometry(0.14, 1.05, 0.075)), pal.primary);
+        picket.position.set(0.18 + i * 0.29, 0.68, 0);
+        doorPivot.add(picket);
+      }
+      visualGroup.add(doorPivot);
+
+      return {
+        visualGroup,
+        doorPivot,
+        fixtureGlowMats,
+        bounds: {
+          size: new THREE.Vector3(S + 0.08, postH + 0.2, 0.36),
+          center: new THREE.Vector3(0, postH * 0.5, 0),
+        },
+      };
+    }
+
+    // ---------------- DOUBLE GRAND GATE (양개 대형 성문 · 좌우 대칭 개폐) ----------------
+    if (kind === 'double_gate') {
+      const gateH = 2.34;
+      const jambX = 1.18;
+      for (const side of [-1, 1] as const) {
+        const jamb = new THREE.Mesh(this.track(new THREE.BoxGeometry(0.28, H - 0.06, coreD + 0.12)), pal.frame);
+        jamb.position.set(side * jambX, (H - 0.06) * 0.5, 0);
+        visualGroup.add(jamb);
+      }
+      const lintel = new THREE.Mesh(this.track(new THREE.BoxGeometry(wallExtW, 0.36, topD + 0.04)), pal.frame);
+      lintel.position.set(wallExtCx, H - 0.18, 0);
+      visualGroup.add(lintel);
+
+      const leafW = 1.02;
+      const leafH = gateH - 0.08;
+      doorPivot = new THREE.Group();
+      doorPivot.position.set(-1.04, 0.06, 0);
+      doorPivot2 = new THREE.Group();
+      doorPivot2.position.set(1.04, 0.06, 0);
+
+      for (const [piv, dir] of [
+        [doorPivot, 1],
+        [doorPivot2, -1],
+      ] as const) {
+        const panel = new THREE.Mesh(this.track(new THREE.BoxGeometry(leafW - 0.03, leafH, 0.09)), pal.roof);
+        panel.position.set(dir * leafW * 0.5, leafH * 0.5, 0);
+        piv.add(panel);
+
+        const strap = new THREE.Mesh(this.track(new THREE.BoxGeometry(leafW - 0.12, 0.09, 0.13)), this.ironMat);
+        strap.position.set(dir * leafW * 0.5, leafH * 0.36, 0);
+        piv.add(strap);
+
+        const topStrap = new THREE.Mesh(this.track(new THREE.BoxGeometry(leafW - 0.12, 0.09, 0.13)), this.ironMat);
+        topStrap.position.set(dir * leafW * 0.5, leafH * 0.78, 0);
+        piv.add(topStrap);
+
+        const ring = new THREE.Mesh(this.track(new THREE.TorusGeometry(0.06, 0.018, 6, 12)), this.brassMat);
+        ring.position.set(dir * (leafW - 0.16), leafH * 0.48, 0.08);
+        piv.add(ring);
+      }
+      visualGroup.add(doorPivot, doorPivot2);
+
+      return {
+        visualGroup,
+        doorPivot,
+        doorPivot2,
+        fixtureGlowMats,
+        bounds: {
+          size: new THREE.Vector3(S + 0.08, H + 0.06, 0.4),
+          center: new THREE.Vector3(0, H * 0.5, 0),
+        },
+      };
+    }
+
+    // ---------------- SHUTTER FLOWER WINDOW WALL (덧문 꽃창 벽) ----------------
+    if (kind === 'shutter_window') {
+      const baseWall = new THREE.Mesh(
+        this.track(applyContinuousBoxUVs(new THREE.BoxGeometry(innerWallW, 0.92, coreD), innerWallCx, 0.46, 0)),
+        pal.primary,
+      );
+      baseWall.position.set(innerWallCx, 0.46, 0);
+      visualGroup.add(baseWall);
+
+      const headerWall = new THREE.Mesh(
+        this.track(applyContinuousBoxUVs(new THREE.BoxGeometry(innerWallW, 0.56, coreD), innerWallCx, H - 0.28, 0)),
+        pal.primary,
+      );
+      headerWall.position.set(innerWallCx, H - 0.28, 0);
+      visualGroup.add(headerWall);
+
+      for (const side of [-1, 1] as const) {
+        const pier = new THREE.Mesh(
+          this.track(applyContinuousBoxUVs(new THREE.BoxGeometry(0.54, 1.24, coreD), side * 1.02, 1.54, 0)),
+          pal.primary,
+        );
+        pier.position.set(side * 1.02, 1.54, 0);
+        visualGroup.add(pier);
+
+        // Open timber window shutters flanking the window
+        const shutter = new THREE.Mesh(
+          this.track(new THREE.BoxGeometry(0.36, 1.18, 0.08)),
+          pal.roof,
+        );
+        shutter.position.set(side * 0.96, 1.54, coreD * 0.5 + 0.05);
+        visualGroup.add(shutter);
+      }
+
+      if (!mLeft) {
+        const post = new THREE.Mesh(this.track(new THREE.BoxGeometry(postW, H, postD)), pal.frame);
+        post.position.set(-postCenterX, H * 0.5, 0);
+        visualGroup.add(post);
+      }
+      if (!mRight) {
+        const post = new THREE.Mesh(this.track(new THREE.BoxGeometry(postW, H, postD)), pal.frame);
+        post.position.set(postCenterX, H * 0.5, 0);
+        visualGroup.add(post);
+      }
+      if (!mUp) {
+        const topBeam = new THREE.Mesh(
+          this.track(new THREE.BoxGeometry(wallExtW, topH, topD)),
+          pal.frame,
+        );
+        topBeam.position.set(wallExtCx, H - topH * 0.5, 0);
+        visualGroup.add(topBeam);
+      }
+
+      const glass = new THREE.Mesh(
+        this.track(new THREE.PlaneGeometry(1.42, 1.16)),
+        this.createClearGlassMaterial(),
+      );
+      glass.position.set(0, 1.54, 0);
+      visualGroup.add(glass);
+
+      // Exterior flower sill box with colorful blossoms
+      const flowerBox = new THREE.Mesh(this.track(new THREE.BoxGeometry(1.5, 0.2, 0.28)), pal.frame);
+      flowerBox.position.set(0, 0.86, coreD * 0.5 + 0.14);
+      visualGroup.add(flowerBox);
+
+      const leafMat = this.track(new THREE.MeshStandardMaterial({ color: 0x458b42, roughness: 0.85 }));
+      const flowerMat = this.track(new THREE.MeshStandardMaterial({ color: 0xf472b6, roughness: 0.6 }));
+      for (let i = -2; i <= 2; i++) {
+        const bush = new THREE.Mesh(this.track(new THREE.DodecahedronGeometry(0.14, 0)), leafMat);
+        bush.position.set(i * 0.26, 1.02, coreD * 0.5 + 0.14);
+        visualGroup.add(bush);
+        const bloom = new THREE.Mesh(this.track(new THREE.SphereGeometry(0.065, 6, 6)), flowerMat);
+        bloom.position.set(i * 0.26, 1.13, coreD * 0.5 + 0.16);
+        visualGroup.add(bloom);
+      }
+
+      return {
+        visualGroup,
+        fixtureGlowMats,
+        bounds: {
+          size: new THREE.Vector3(S + 0.08, H + 0.06, 0.52),
+          center: new THREE.Vector3(0, H * 0.5, 0.05),
+        },
+      };
+    }
+
+    // ---------------- SOFA (쿠션 소파) ----------------
+    if (kind === 'sofa') {
+      const colorSpec = HOUSING_COLORS.find((c) => c.id === color) ?? HOUSING_COLORS[0];
+      const clothMat = this.track(
+        new THREE.MeshStandardMaterial({
+          color: color === 'natural' ? 0x6b8868 : colorSpec.tintHex,
+          roughness: 0.86,
+        }),
+      );
+      const base = new THREE.Mesh(this.track(new THREE.BoxGeometry(1.96, 0.24, 0.86)), pal.frame);
+      base.position.set(0, 0.22, 0);
+      visualGroup.add(base);
+
+      for (const sx of [-0.88, 0.88]) {
+        const arm = new THREE.Mesh(this.track(new THREE.BoxGeometry(0.18, 0.56, 0.86)), clothMat);
+        arm.position.set(sx, 0.44, 0);
+        visualGroup.add(arm);
+        for (const sz of [-0.34, 0.34]) {
+          const leg = new THREE.Mesh(this.track(new THREE.CylinderGeometry(0.045, 0.035, 0.14, 6)), pal.frame);
+          leg.position.set(sx, 0.07, sz);
+          visualGroup.add(leg);
+        }
+      }
+      const seatCushion = new THREE.Mesh(this.track(new THREE.BoxGeometry(1.62, 0.18, 0.72)), clothMat);
+      seatCushion.position.set(0, 0.42, 0.05);
+      visualGroup.add(seatCushion);
+
+      const backRest = new THREE.Mesh(this.track(new THREE.BoxGeometry(1.88, 0.62, 0.22)), clothMat);
+      backRest.position.set(0, 0.68, -0.32);
+      visualGroup.add(backRest);
+
+      return {
+        visualGroup,
+        fixtureGlowMats,
+        bounds: {
+          size: new THREE.Vector3(2.04, 1.04, 0.94),
+          center: new THREE.Vector3(0, 0.52, 0),
+        },
+      };
+    }
+
+    // ---------------- BOOKSHELF (고서적 책장) ----------------
+    if (kind === 'bookshelf') {
+      const back = new THREE.Mesh(this.track(new THREE.BoxGeometry(1.5, 2.04, 0.08)), pal.frame);
+      back.position.set(0, 1.02, -0.22);
+      visualGroup.add(back);
+      for (const sx of [-0.71, 0.71]) {
+        const side = new THREE.Mesh(this.track(new THREE.BoxGeometry(0.1, 2.04, 0.52)), pal.frame);
+        side.position.set(sx, 1.02, 0);
+        visualGroup.add(side);
+      }
+      const bookCols = [0x993d35, 0x36688d, 0x4b7748, 0xa87c32, 0x6b4b7a];
+      for (let s = 0; s < 5; s++) {
+        const sy = 0.08 + s * 0.48;
+        const shelf = new THREE.Mesh(this.track(new THREE.BoxGeometry(1.48, 0.08, 0.5)), pal.floor);
+        shelf.position.set(0, sy, 0);
+        visualGroup.add(shelf);
+        if (s < 4) {
+          for (let b = 0; b < 7; b++) {
+            const bMat = this.track(
+              new THREE.MeshStandardMaterial({ color: bookCols[(s + b) % bookCols.length], roughness: 0.75 }),
+            );
+            const bh = 0.26 + ((b * 7 + s) % 3) * 0.04;
+            const book = new THREE.Mesh(this.track(new THREE.BoxGeometry(0.13, bh, 0.3)), bMat);
+            book.position.set(-0.52 + b * 0.17, sy + 0.04 + bh * 0.5, 0.02);
+            visualGroup.add(book);
+          }
+        }
+      }
+      return {
+        visualGroup,
+        fixtureGlowMats,
+        bounds: {
+          size: new THREE.Vector3(1.56, 2.1, 0.58),
+          center: new THREE.Vector3(0, 1.05, 0),
+        },
+      };
+    }
+
+    // ---------------- WOVEN RUG (직조 러그 양탄자) ----------------
+    if (kind === 'rug') {
+      const colorSpec = HOUSING_COLORS.find((c) => c.id === color) ?? HOUSING_COLORS[0];
+      const rugMat = this.track(
+        new THREE.MeshStandardMaterial({
+          color: color === 'natural' ? 0x9b4238 : colorSpec.tintHex,
+          roughness: 0.92,
+        }),
+      );
+      const borderMat = this.track(new THREE.MeshStandardMaterial({ color: 0xe6d4b0, roughness: 0.9 }));
+      const baseRug = new THREE.Mesh(this.track(new THREE.BoxGeometry(2.36, 0.028, 1.66)), borderMat);
+      baseRug.position.set(0, 0.015, 0);
+      visualGroup.add(baseRug);
+      const centerRug = new THREE.Mesh(this.track(new THREE.BoxGeometry(2.04, 0.032, 1.34)), rugMat);
+      centerRug.position.set(0, 0.018, 0);
+      visualGroup.add(centerRug);
+      return {
+        visualGroup,
+        fixtureGlowMats,
+        bounds: {
+          size: new THREE.Vector3(2.4, 0.08, 1.72),
+          center: new THREE.Vector3(0, 0.03, 0),
+        },
+      };
+    }
+
+    // ---------------- STONE FIREPLACE (석조 벽난로 · 야간 불꽃 조명) ----------------
+    if (kind === 'fireplace') {
+      const hearth = new THREE.Mesh(this.track(new THREE.BoxGeometry(1.78, 0.2, 1.02)), pal.base);
+      hearth.position.set(0, 0.1, 0.08);
+      visualGroup.add(hearth);
+      for (const sx of [-0.62, 0.62]) {
+        const pier = new THREE.Mesh(this.track(new THREE.BoxGeometry(0.42, 1.25, 0.78)), pal.base);
+        pier.position.set(sx, 0.72, -0.02);
+        visualGroup.add(pier);
+      }
+      const backStone = new THREE.Mesh(this.track(new THREE.BoxGeometry(1.56, 1.3, 0.24)), pal.base);
+      backStone.position.set(0, 0.74, -0.28);
+      visualGroup.add(backStone);
+      const mantel = new THREE.Mesh(this.track(new THREE.BoxGeometry(1.86, 0.18, 0.9)), pal.frame);
+      mantel.position.set(0, 1.38, 0.02);
+      visualGroup.add(mantel);
+      const flue = new THREE.Mesh(this.track(new THREE.BoxGeometry(0.96, 1.32, 0.56)), pal.base);
+      flue.position.set(0, 2.08, -0.1);
+      visualGroup.add(flue);
+
+      // Firewood logs + flickering firelight
+      for (const lx of [-0.18, 0.18]) {
+        const log = new THREE.Mesh(this.track(new THREE.CylinderGeometry(0.08, 0.09, 0.62, 7)), pal.frame);
+        log.rotation.z = Math.PI / 2;
+        log.rotation.y = lx * 1.4;
+        log.position.set(0, 0.28, 0.05);
+        visualGroup.add(log);
+      }
+
+      const fixtureFlameGroup = new THREE.Group();
+      fixtureFlameGroup.position.set(0, 0.34, 0.06);
+      fixtureFlameGroup.visible = false;
+      const fireMat = this.createFixtureGlowMaterial(0xff8a24, 0xff5e14, 0.3);
+      fixtureGlowMats.push(fireMat);
+      for (let i = -1; i <= 1; i++) {
+        const tongue = new THREE.Mesh(this.track(new THREE.ConeGeometry(0.14, 0.38 - Math.abs(i) * 0.08, 7)), fireMat);
+        tongue.position.set(i * 0.14, 0.16, 0);
+        fixtureFlameGroup.add(tongue);
+      }
+      visualGroup.add(fixtureFlameGroup);
+
+      return {
+        visualGroup,
+        fixtureLightPos: new THREE.Vector3(0, 0.72, 0.58),
+        fixtureFlameGroup,
+        fixtureGlowMats,
+        bounds: {
+          size: new THREE.Vector3(1.9, 2.75, 1.08),
+          center: new THREE.Vector3(0, 1.36, 0),
+        },
+      };
+    }
+
+    // ---------------- WALL BANNER (벽걸이 문장 깃발) ----------------
+    if (kind === 'banner') {
+      const colorSpec = HOUSING_COLORS.find((c) => c.id === color) ?? HOUSING_COLORS[0];
+      const clothMat = this.track(
+        new THREE.MeshStandardMaterial({
+          color: color === 'natural' ? 0x9b3232 : colorSpec.tintHex,
+          roughness: 0.78,
+          side: THREE.DoubleSide,
+        }),
+      );
+      const wallFaceZ = 0.15;
+      const rod = new THREE.Mesh(this.track(new THREE.CylinderGeometry(0.032, 0.032, 1.06, 8)), pal.frame);
+      rod.rotation.z = Math.PI / 2;
+      rod.position.set(0, 2.22, wallFaceZ + 0.06);
+      visualGroup.add(rod);
+
+      const cloth = new THREE.Mesh(this.track(new THREE.BoxGeometry(0.82, 1.38, 0.024)), clothMat);
+      cloth.position.set(0, 1.5, wallFaceZ + 0.05);
+      visualGroup.add(cloth);
+
+      const crest = new THREE.Mesh(this.track(new THREE.OctahedronGeometry(0.16, 0)), this.brassMat);
+      crest.scale.set(1, 1.3, 0.3);
+      crest.position.set(0, 1.66, wallFaceZ + 0.072);
+      visualGroup.add(crest);
+
+      return {
+        visualGroup,
+        fixtureGlowMats,
+        bounds: {
+          size: new THREE.Vector3(1.06, 1.55, 0.25),
+          center: new THREE.Vector3(0, 1.55, wallFaceZ + 0.06),
+        },
+      };
+    }
+
+    // ---------------- GARDEN STONE/TIMBER LANTERN (숲속 정원 석등) ----------------
+    if (kind === 'garden_lantern') {
+      const ped = new THREE.Mesh(this.track(new THREE.CylinderGeometry(0.24, 0.32, 0.26, 6)), pal.base);
+      ped.position.set(0, 0.13, 0);
+      visualGroup.add(ped);
+      const post = new THREE.Mesh(this.track(new THREE.CylinderGeometry(0.11, 0.13, 0.96, 6)), pal.base);
+      post.position.set(0, 0.74, 0);
+      visualGroup.add(post);
+      const chamberBase = new THREE.Mesh(this.track(new THREE.BoxGeometry(0.42, 0.1, 0.42)), pal.base);
+      chamberBase.position.set(0, 1.24, 0);
+      visualGroup.add(chamberBase);
+
+      const glowMat = this.createFixtureGlowMaterial(0xede2c4, 0xffc864, 0.25);
+      fixtureGlowMats.push(glowMat);
+      const glowCore = new THREE.Mesh(this.track(new THREE.BoxGeometry(0.28, 0.3, 0.28)), glowMat);
+      glowCore.position.set(0, 1.44, 0);
+      visualGroup.add(glowCore);
+
+      const roof = new THREE.Mesh(this.track(new THREE.ConeGeometry(0.46, 0.3, 4)), pal.roof);
+      roof.rotation.y = Math.PI / 4;
+      roof.position.set(0, 1.74, 0);
+      visualGroup.add(roof);
+
+      const haloMat = this.track(
+        new THREE.MeshBasicMaterial({
+          color: 0xffd27a,
+          transparent: true,
+          opacity: 0,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+          fog: false,
+        }),
+      );
+      const fixtureHaloMesh = new THREE.Mesh(this.track(new THREE.SphereGeometry(0.36, 10, 8)), haloMat);
+      fixtureHaloMesh.position.set(0, 1.44, 0);
+      fixtureHaloMesh.visible = false;
+      fixtureHaloMesh.raycast = () => {};
+      visualGroup.add(fixtureHaloMesh);
+
+      return {
+        visualGroup,
+        fixtureLightPos: new THREE.Vector3(0, 1.5, 0),
+        fixtureGlowMats,
+        fixtureHaloMesh,
+        bounds: {
+          size: new THREE.Vector3(0.7, 1.95, 0.7),
+          center: new THREE.Vector3(0, 0.98, 0),
+        },
+      };
+    }
+
+    // ---------------- FLOWER GARDEN PLANTER (꽃 정원 화단) ----------------
+    if (kind === 'planter') {
+      const box = new THREE.Mesh(this.track(new THREE.BoxGeometry(1.56, 0.42, 0.78)), pal.frame);
+      box.position.set(0, 0.21, 0);
+      visualGroup.add(box);
+      const soilMat = this.track(new THREE.MeshStandardMaterial({ color: 0x4b3626, roughness: 0.95 }));
+      const soil = new THREE.Mesh(this.track(new THREE.BoxGeometry(1.4, 0.08, 0.62)), soilMat);
+      soil.position.set(0, 0.4, 0);
+      visualGroup.add(soil);
+
+      const shrubMat = this.track(new THREE.MeshStandardMaterial({ color: 0x3b8440, roughness: 0.85 }));
+      const petalCols = [0xf472b6, 0xfacc15, 0x60a5fa, 0xfb7185];
+      for (let i = -2; i <= 2; i++) {
+        const bush = new THREE.Mesh(this.track(new THREE.DodecahedronGeometry(0.22, 0)), shrubMat);
+        bush.position.set(i * 0.27, 0.56, (i % 2) * 0.06);
+        visualGroup.add(bush);
+        const fMat = this.track(
+          new THREE.MeshStandardMaterial({ color: petalCols[(i + 2) % petalCols.length], roughness: 0.55 }),
+        );
+        const flower = new THREE.Mesh(this.track(new THREE.SphereGeometry(0.085, 7, 7)), fMat);
+        flower.position.set(i * 0.27, 0.78, (i % 2) * 0.06);
+        visualGroup.add(flower);
+      }
+
+      return {
+        visualGroup,
+        fixtureGlowMats,
+        bounds: {
+          size: new THREE.Vector3(1.64, 0.9, 0.86),
+          center: new THREE.Vector3(0, 0.45, 0),
+        },
+      };
+    }
+
+    // ---------------- OUTDOOR CAMPFIRE PIT (야외 돌 화로 모닥불) ----------------
+    if (kind === 'campfire_pit') {
+      for (let i = 0; i < 8; i++) {
+        const ang = (i / 8) * Math.PI * 2;
+        const stone = new THREE.Mesh(this.track(new THREE.DodecahedronGeometry(0.18, 0)), pal.base);
+        stone.position.set(Math.cos(ang) * 0.58, 0.14, Math.sin(ang) * 0.58);
+        visualGroup.add(stone);
+      }
+      for (let i = 0; i < 3; i++) {
+        const log = new THREE.Mesh(this.track(new THREE.CylinderGeometry(0.075, 0.09, 0.72, 7)), pal.frame);
+        log.position.set(0, 0.18, 0);
+        log.rotation.y = (i * Math.PI) / 3;
+        log.rotation.z = 1.25;
+        visualGroup.add(log);
+      }
+      const fixtureFlameGroup = new THREE.Group();
+      fixtureFlameGroup.position.set(0, 0.25, 0);
+      fixtureFlameGroup.visible = false;
+      const fireMat = this.createFixtureGlowMaterial(0xff922b, 0xff6b1a, 0.32);
+      fixtureGlowMats.push(fireMat);
+      const cone = new THREE.Mesh(this.track(new THREE.ConeGeometry(0.22, 0.52, 8)), fireMat);
+      cone.position.y = 0.24;
+      fixtureFlameGroup.add(cone);
+      visualGroup.add(fixtureFlameGroup);
+
+      return {
+        visualGroup,
+        fixtureLightPos: new THREE.Vector3(0, 0.75, 0),
+        fixtureFlameGroup,
+        fixtureGlowMats,
+        bounds: {
+          size: new THREE.Vector3(1.42, 0.92, 1.42),
+          center: new THREE.Vector3(0, 0.45, 0),
+        },
+      };
+    }
+
+    // ---------------- FARMING PLOT (농사 경작 토지) ----------------
+    if (kind === 'farm_plot') {
+      const borderH = 0.22;
+      for (const sz of [-0.92, 0.92]) {
+        const rail = new THREE.Mesh(this.track(new THREE.BoxGeometry(1.98, borderH, 0.14)), pal.frame);
+        rail.position.set(0, borderH * 0.5, sz);
+        visualGroup.add(rail);
+      }
+      for (const sx of [-0.92, 0.92]) {
+        const rail = new THREE.Mesh(this.track(new THREE.BoxGeometry(0.14, borderH, 1.7)), pal.frame);
+        rail.position.set(sx, borderH * 0.5, 0);
+        visualGroup.add(rail);
+      }
+      for (const sx of [-0.93, 0.93]) {
+        for (const sz of [-0.93, 0.93]) {
+          const stake = new THREE.Mesh(this.track(new THREE.BoxGeometry(0.16, 0.34, 0.16)), pal.base);
+          stake.position.set(sx, 0.17, sz);
+          visualGroup.add(stake);
+        }
+      }
+
+      const farmSoilMat = this.track(
+        new THREE.MeshStandardMaterial({
+          color: 0x5c3e2a,
+          roughness: 0.94,
+          metalness: 0.02,
+        }),
+      );
+      const soil = new THREE.Mesh(this.track(new THREE.BoxGeometry(1.72, 0.19, 1.72)), farmSoilMat);
+      soil.position.set(0, 0.1, 0);
+      visualGroup.add(soil);
+
+      // Subtle tilled soil furrow rows
+      for (const fz of [-0.5, 0, 0.5]) {
+        const furrow = new THREE.Mesh(this.track(new THREE.BoxGeometry(1.56, 0.03, 0.18)), farmSoilMat);
+        furrow.position.set(0, 0.2, fz);
+        visualGroup.add(furrow);
+      }
+
+      const farmCropGroup = new THREE.Group();
+      farmCropGroup.name = 'farmCropGroup';
+      visualGroup.add(farmCropGroup);
+
+      return {
+        visualGroup,
+        fixtureGlowMats,
+        farmSoilMat,
+        farmCropGroup,
+        bounds: {
+          size: new THREE.Vector3(2.04, 0.85, 2.04),
+          center: new THREE.Vector3(0, 0.42, 0),
+        },
+      };
+    }
+
+    // ---------------- COOKING COUNTER (요리 조리대) ----------------
+    if (kind === 'cooking_counter') {
+      const counterTopMat = this.track(
+        new THREE.MeshStandardMaterial({ color: 0xe7e0d2, roughness: 0.45, metalness: 0.05 }),
+      );
+      const potMat = this.track(
+        new THREE.MeshStandardMaterial({ color: 0x2a2f36, roughness: 0.42, metalness: 0.72 }),
+      );
+      const boardMat = this.track(
+        new THREE.MeshStandardMaterial({ color: 0xc29561, roughness: 0.78 }),
+      );
+      const soupMat = this.track(
+        new THREE.MeshStandardMaterial({
+          color: 0xf59e0b,
+          emissive: 0xd97706,
+          emissiveIntensity: 0.35,
+          roughness: 0.25,
+        }),
+      );
+
+      const cabinet = new THREE.Mesh(this.track(new THREE.BoxGeometry(1.94, 0.88, 0.86)), pal.floor);
+      cabinet.position.set(0, 0.44, 0);
+      visualGroup.add(cabinet);
+
+      const plinth = new THREE.Mesh(this.track(new THREE.BoxGeometry(1.98, 0.1, 0.9)), pal.base);
+      plinth.position.set(0, 0.05, 0);
+      visualGroup.add(plinth);
+
+      for (const dx of [-0.52, 0.52]) {
+        const drawer = new THREE.Mesh(this.track(new THREE.BoxGeometry(0.76, 0.28, 0.05)), pal.frame);
+        drawer.position.set(dx, 0.62, 0.44);
+        visualGroup.add(drawer);
+        const pull = new THREE.Mesh(this.track(new THREE.SphereGeometry(0.032, 8, 8)), this.brassMat);
+        pull.position.set(dx, 0.62, 0.48);
+        visualGroup.add(pull);
+      }
+
+      const slab = new THREE.Mesh(this.track(new THREE.BoxGeometry(2.04, 0.09, 0.94)), counterTopMat);
+      slab.position.set(0, 0.925, 0);
+      visualGroup.add(slab);
+
+      // Left side: Iron hearth burner + simmering cauldron pot
+      const hearthRing = new THREE.Mesh(this.track(new THREE.CylinderGeometry(0.28, 0.3, 0.07, 12)), this.ironMat);
+      hearthRing.position.set(-0.52, 1.0, 0);
+      visualGroup.add(hearthRing);
+
+      const emberGlow = new THREE.Mesh(
+        this.track(new THREE.CylinderGeometry(0.2, 0.2, 0.04, 10)),
+        this.createFixtureGlowMaterial(0x9a3412, 0xff6b1a, 0.4),
+      );
+      emberGlow.position.set(-0.52, 1.02, 0);
+      visualGroup.add(emberGlow);
+
+      const cauldron = new THREE.Mesh(this.track(new THREE.CylinderGeometry(0.26, 0.21, 0.28, 12)), potMat);
+      cauldron.position.set(-0.52, 1.18, 0);
+      visualGroup.add(cauldron);
+
+      const broth = new THREE.Mesh(this.track(new THREE.CylinderGeometry(0.22, 0.22, 0.03, 12)), soupMat);
+      broth.position.set(-0.52, 1.31, 0);
+      visualGroup.add(broth);
+
+      // Soft translucent steam puffs & copper ladle handle
+      const steamMat = this.track(
+        new THREE.MeshStandardMaterial({
+          color: 0xf8fafc,
+          emissive: 0xffffff,
+          emissiveIntensity: 0.22,
+          transparent: true,
+          opacity: 0.42,
+          roughness: 0.9,
+          depthWrite: false,
+        }),
+      );
+      const steamPuffs: THREE.Mesh[] = [];
+      for (let i = 0; i < 3; i++) {
+        const puff = new THREE.Mesh(this.track(new THREE.SphereGeometry(0.08 + i * 0.025, 8, 8)), steamMat);
+        puff.position.set(-0.52 + (i - 1) * 0.06, 1.44 + i * 0.14, (i % 2 === 0 ? 1 : -1) * 0.04);
+        visualGroup.add(puff);
+        steamPuffs.push(puff);
+      }
+      visualGroup.userData.steamPuffs = steamPuffs;
+
+      // Right side: Wooden cutting board, chef knife & spice jars
+      const board = new THREE.Mesh(this.track(new THREE.BoxGeometry(0.6, 0.04, 0.44)), boardMat);
+      board.position.set(0.32, 0.99, 0.05);
+      visualGroup.add(board);
+
+      const knifeBlade = new THREE.Mesh(this.track(new THREE.BoxGeometry(0.24, 0.015, 0.06)), this.ironMat);
+      knifeBlade.position.set(0.35, 1.02, 0.08);
+      knifeBlade.rotation.y = 0.35;
+      visualGroup.add(knifeBlade);
+
+      const jarColors = [0xdc2626, 0x16a34a, 0xeab308];
+      for (let i = 0; i < 3; i++) {
+        const jar = new THREE.Mesh(
+          this.track(new THREE.CylinderGeometry(0.055, 0.055, 0.14, 8)),
+          this.track(new THREE.MeshStandardMaterial({ color: jarColors[i], roughness: 0.4 })),
+        );
+        jar.position.set(0.72 + (i - 1) * 0.13, 1.04, -0.26);
+        visualGroup.add(jar);
+      }
+
+      return {
+        visualGroup,
+        fixtureGlowMats,
+        bounds: {
+          size: new THREE.Vector3(2.08, 1.65, 0.98),
+          center: new THREE.Vector3(0, 0.82, 0),
+        },
+      };
+    }
+
+    // ---------------- ADVENTURER WORKBENCH / CRAFTING STATION (모험가 제작대) ----------------
+    if (kind === 'workbench') {
+      const scrollMat = this.track(
+        new THREE.MeshStandardMaterial({ color: 0x3b82f6, emissive: 0x1d4ed8, emissiveIntensity: 0.2, roughness: 0.65 }),
+      );
+      const gripMat = this.track(new THREE.MeshStandardMaterial({ color: 0x7c2d12, roughness: 0.85 }));
+
+      for (const sx of [-0.88, 0.88]) {
+        for (const sz of [-0.38, 0.38]) {
+          const leg = new THREE.Mesh(this.track(new THREE.BoxGeometry(0.14, 0.86, 0.14)), pal.frame);
+          leg.position.set(sx, 0.43, sz);
+          visualGroup.add(leg);
+        }
+      }
+
+      const lowerShelf = new THREE.Mesh(this.track(new THREE.BoxGeometry(1.76, 0.07, 0.76)), pal.primary);
+      lowerShelf.position.set(0, 0.26, 0);
+      visualGroup.add(lowerShelf);
+
+      const tableTop = new THREE.Mesh(this.track(new THREE.BoxGeometry(1.98, 0.11, 0.94)), pal.floor);
+      tableTop.position.set(0, 0.91, 0);
+      visualGroup.add(tableTop);
+
+      // Left: Forged iron anvil
+      const anvilBase = new THREE.Mesh(this.track(new THREE.BoxGeometry(0.42, 0.14, 0.28)), this.ironMat);
+      anvilBase.position.set(-0.56, 1.03, 0);
+      visualGroup.add(anvilBase);
+      const anvilWaist = new THREE.Mesh(this.track(new THREE.BoxGeometry(0.24, 0.14, 0.18)), this.ironMat);
+      anvilWaist.position.set(-0.56, 1.15, 0);
+      visualGroup.add(anvilWaist);
+      const anvilTop = new THREE.Mesh(this.track(new THREE.BoxGeometry(0.5, 0.12, 0.24)), this.ironMat);
+      anvilTop.position.set(-0.54, 1.26, 0);
+      visualGroup.add(anvilTop);
+
+      // Center: Blue blueprint parchment + brass compass
+      const blueprint = new THREE.Mesh(this.track(new THREE.BoxGeometry(0.58, 0.018, 0.42)), scrollMat);
+      blueprint.position.set(0.16, 0.975, 0.06);
+      blueprint.rotation.y = -0.14;
+      visualGroup.add(blueprint);
+
+      // Right: Craftsman mallet + brass vise
+      const malletHandle = new THREE.Mesh(this.track(new THREE.CylinderGeometry(0.025, 0.025, 0.36, 7)), gripMat);
+      malletHandle.rotation.z = Math.PI / 2;
+      malletHandle.rotation.y = 0.55;
+      malletHandle.position.set(0.66, 0.99, 0.12);
+      visualGroup.add(malletHandle);
+
+      const malletHead = new THREE.Mesh(this.track(new THREE.BoxGeometry(0.14, 0.1, 0.18)), this.brassMat);
+      malletHead.position.set(0.76, 1.02, 0.03);
+      malletHead.rotation.y = 0.55;
+      visualGroup.add(malletHead);
+
+      const vise = new THREE.Mesh(this.track(new THREE.BoxGeometry(0.18, 0.16, 0.18)), this.ironMat);
+      vise.position.set(0.84, 0.95, -0.34);
+      visualGroup.add(vise);
+
+      // Floating rotating translucent arcane fusion crystal
+      const crystalMat = this.track(
+        new THREE.MeshPhysicalMaterial({
+          color: 0x38bdf8,
+          emissive: 0x0284c7,
+          emissiveIntensity: 0.75,
+          roughness: 0.12,
+          clearcoat: 1.0,
+          transparent: true,
+          opacity: 0.88,
+        }),
+      );
+      const fusionCrystal = new THREE.Mesh(this.track(new THREE.OctahedronGeometry(0.14, 0)), crystalMat);
+      fusionCrystal.position.set(0.16, 1.28, -0.06);
+      visualGroup.add(fusionCrystal);
+      visualGroup.userData.fusionCrystal = fusionCrystal;
+
+      return {
+        visualGroup,
+        fixtureGlowMats,
+        bounds: {
+          size: new THREE.Vector3(2.04, 1.56, 0.98),
+          center: new THREE.Vector3(0, 0.78, 0),
+        },
+      };
+    }
+
     // ---------------- STAIRS TILE ----------------
     const stepCount = 9;
     const stepH = H / stepCount;
@@ -2515,12 +4071,15 @@ export class HousingLibrary {
       durability?: number;
       maxDurability?: number;
       ownerId?: string;
+      farmSeed?: SeedId | null;
+      farmProgress?: number;
+      farmWatered?: boolean;
     },
   ): PlacedHousingTile {
     const spec = HOUSING_CATALOG.find((h) => h.kind === kind) || HOUSING_CATALOG[0];
     const gridSnapped = options?.gridSnapped ?? true;
     const heightOffset = options?.heightOffset ?? 0;
-    const usesEdge = gridSnapped && (isWallKind(kind) || kind === 'wall_torch');
+    const usesEdge = gridSnapped && (isWallKind(kind) || isWallMountedKind(kind));
     const normEdge = usesEdge ? canonicalizeEdge(gx, gz, edge ?? 'n') : null;
     const finalGx = normEdge ? normEdge.gx : gx;
     const finalGz = normEdge ? normEdge.gz : gz;
@@ -2544,16 +4103,23 @@ export class HousingLibrary {
       visualGroup,
       porchLightPos,
       doorPivot,
+      doorPivot2,
       fixtureLightPos,
       fixtureFlameGroup,
       fixtureGlowMats,
       fixtureHaloMesh,
+      farmSoilMat,
+      farmCropGroup,
       bounds,
     } = this.buildTileGeometry(kind, material, color, level, axisTag, windowMat, gridSnapped ? neighbors : {});
 
-    const initialDoorAngle = kind === 'door' && isDoorOpen ? Math.PI * 0.56 : 0;
+    const isDoorPiece = isInteractiveDoorKind(kind);
+    const initialDoorAngle = isDoorPiece && isDoorOpen ? Math.PI * 0.56 : 0;
     if (doorPivot) {
       doorPivot.rotation.y = initialDoorAngle;
+    }
+    if (doorPivot2) {
+      doorPivot2.rotation.y = -initialDoorAngle;
     }
 
     const isFix = isFixtureKind(kind);
@@ -2599,8 +4165,8 @@ export class HousingLibrary {
 
     let fixtureLight: THREE.PointLight | undefined;
     if (fixtureLightPos) {
-      if (kind === 'wall_torch') {
-        fixtureLight = new THREE.PointLight(0xff9f42, 0, 13.0, 1.45);
+      if (kind === 'wall_torch' || kind === 'fireplace' || kind === 'campfire_pit') {
+        fixtureLight = new THREE.PointLight(0xff9f42, 0, kind === 'fireplace' ? 15.0 : 13.0, 1.45);
       } else {
         fixtureLight = new THREE.PointLight(0xffe1a6, 0, 16.0, 1.35);
       }
@@ -2663,9 +4229,10 @@ export class HousingLibrary {
       rotationY: finalRotationY,
       slotKey,
       neighborSig: neighborMaskToSig(gridSnapped ? neighbors : {}),
-      isDoorOpen: kind === 'door' ? isDoorOpen : false,
+      isDoorOpen: isDoorPiece ? isDoorOpen : false,
       doorAngle: initialDoorAngle,
       doorPivot,
+      doorPivot2,
       group,
       visualGroup,
       hitMeshes,
@@ -2682,8 +4249,17 @@ export class HousingLibrary {
       damageOverlay,
       damageOverlayMat,
       ownerId: options?.ownerId,
+      farmSeed: kind === 'farm_plot' ? (options?.farmSeed ?? null) : undefined,
+      farmProgress: kind === 'farm_plot' ? (options?.farmProgress ?? 0) : undefined,
+      farmWatered: kind === 'farm_plot' ? Boolean(options?.farmWatered) : undefined,
+      farmSoilMat,
+      farmCropGroup,
+      mineHits: 0,
     };
     updateTileDamageVisual(tile, 0);
+    if (kind === 'farm_plot') {
+      updateFarmPlotVisual(tile);
+    }
     return tile;
   }
 
@@ -2782,41 +4358,59 @@ export class HousingLibrary {
     // Highlighted tile footprint pad
     const isWall = isWallKind(kind);
     const isPillar = kind === 'pillar';
-    const isTorch = kind === 'wall_torch';
+    const isWallMount = isWallMountedKind(kind);
     const isCeilLight = kind === 'ceiling_light';
     const isFurn = isFurnitureKind(kind);
     const padW =
       isPillar
         ? 0.62
-        : isTorch
-          ? 0.55
+        : isWallMount
+          ? 0.9
           : isCeilLight
             ? 1.1
-            : kind === 'bed'
-              ? 1.5
-              : kind === 'chair'
-                ? 0.72
-                : kind === 'table'
-                  ? 1.85
-                  : kind === 'cabinet'
-                    ? 1.5
-                    : S;
+            : kind === 'bed' || kind === 'cabinet' || kind === 'bookshelf'
+              ? 1.56
+              : kind === 'sofa' || kind === 'farm_plot'
+                ? 2.04
+                : kind === 'cooking_counter'
+                  ? 2.08
+                  : kind === 'workbench'
+                    ? 2.04
+                    : kind === 'rug'
+                      ? 2.4
+                      : kind === 'fireplace' || kind === 'table'
+                        ? 1.88
+                        : kind === 'planter'
+                          ? 1.64
+                          : kind === 'campfire_pit'
+                            ? 1.42
+                            : kind === 'chair' || kind === 'garden_lantern'
+                              ? 0.72
+                              : S;
     const padD =
       isPillar
         ? 0.62
-        : isWall || isTorch
+        : isWall || isWallMount
           ? 0.42
           : isCeilLight
             ? 1.1
             : kind === 'bed'
               ? 2.3
-              : kind === 'chair'
-                ? 0.72
-                : kind === 'table'
-                  ? 1.12
-                  : kind === 'cabinet'
-                    ? 0.76
-                    : S;
+              : kind === 'farm_plot'
+                ? 2.04
+                : kind === 'rug'
+                  ? 1.72
+                  : kind === 'table' || kind === 'fireplace'
+                    ? 1.12
+                    : kind === 'sofa' || kind === 'planter' || kind === 'cooking_counter' || kind === 'workbench'
+                      ? 0.98
+                      : kind === 'campfire_pit'
+                        ? 1.42
+                        : kind === 'cabinet' || kind === 'bookshelf'
+                          ? 0.76
+                          : kind === 'chair' || kind === 'garden_lantern'
+                            ? 0.72
+                            : S;
     const padGeo = new THREE.PlaneGeometry(padW, padD);
     padGeo.rotateX(-Math.PI / 2);
     const padMat = new THREE.MeshBasicMaterial({
@@ -2828,12 +4422,12 @@ export class HousingLibrary {
       fog: false,
     });
     const footprintFill = new THREE.Mesh(padGeo, padMat);
-    footprintFill.position.y = isCeilLight ? -0.22 : isTorch ? 1.65 : 0.04;
+    footprintFill.position.y = isCeilLight ? -0.22 : isWallMount ? 1.65 : 0.04;
     footprintFill.renderOrder = 5;
     footprintFill.raycast = () => {};
     tileContainer.add(footprintFill);
 
-    // Direction arrow (shows roof slope / stairs ascent / doorway & door front / wall torch / furniture front)
+    // Direction arrow
     const arrowShape = new THREE.Shape();
     arrowShape.moveTo(0, 0.46);
     arrowShape.lineTo(0.28, 0);
@@ -2856,15 +4450,19 @@ export class HousingLibrary {
     const frontArrow = new THREE.Mesh(arrowGeo, arrowMat);
     frontArrow.position.set(
       0,
-      isTorch ? 1.7 : 0.09,
-      isWall || isTorch ? 0.65 : isFurn ? padD * 0.5 + 0.34 : S * 0.5 + 0.36,
+      isWallMount ? 1.7 : 0.09,
+      isWall || isWallMount ? 0.65 : isFurn ? padD * 0.5 + 0.34 : S * 0.5 + 0.36,
     );
     frontArrow.visible =
       kind === 'roof' ||
       kind === 'stairs' ||
+      kind === 'porch_stairs' ||
+      kind === 'bridge_deck' ||
+      kind === 'balcony' ||
+      kind === 'gazebo' ||
       kind === 'doorway' ||
-      kind === 'door' ||
-      kind === 'wall_torch' ||
+      isInteractiveDoorKind(kind) ||
+      isWallMount ||
       isFurn;
     frontArrow.renderOrder = 7;
     frontArrow.raycast = () => {};

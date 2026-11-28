@@ -109,6 +109,157 @@
         }
       },
       "required": ["id", "ownerId", "code", "serverName", "directConnect", "playedAt", "createdAt"]
+    },
+    "PublicFriendProfile": {
+      "title": "PublicFriendProfile",
+      "description": "Non-PII public friend directory profile enabling cross-instance nickname and friend code search.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth UID matching the document ID."
+        },
+        "playerKey": {
+          "type": "string",
+          "description": "Canonical Archepaw player key formatted as fb:<uid>."
+        },
+        "friendCode": {
+          "type": "string",
+          "description": "Deterministic AP-XXXXXX friend code."
+        },
+        "nickname": {
+          "type": "string",
+          "description": "Public display nickname (1-20 characters)."
+        },
+        "nicknameLower": {
+          "type": "string",
+          "description": "Lowercase nickname for case-insensitive lookup."
+        },
+        "avatarUrl": {
+          "type": "string",
+          "description": "Optional https photo URL (no base64 blobs or PII)."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of last profile sync."
+        }
+      },
+      "required": ["uid", "playerKey", "friendCode", "nickname", "nicknameLower", "avatarUrl", "updatedAt"]
+    },
+    "UserFriend": {
+      "title": "UserFriend",
+      "description": "Confirmed friend record stored under the owner's private user subcollection.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Sanitized document ID matching friendKey with colons replaced by underscores."
+        },
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the user who owns this friend entry."
+        },
+        "friendKey": {
+          "type": "string",
+          "description": "Canonical account key of the friend (fb:<uid> or naver:<uid>)."
+        },
+        "friendCode": {
+          "type": "string",
+          "description": "Friend's AP-XXXXXX friend code."
+        },
+        "nickname": {
+          "type": "string",
+          "description": "Friend's display nickname (1-20 characters)."
+        },
+        "avatarData": {
+          "type": "string",
+          "description": "Optional https avatar URL."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when friendship was stored."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of last metadata sync."
+        }
+      },
+      "required": ["id", "ownerId", "friendKey", "friendCode", "nickname", "avatarData", "createdAt", "updatedAt"]
+    },
+    "CloudFriendRequest": {
+      "title": "CloudFriendRequest",
+      "description": "Cross-instance friend request record between authenticated Firebase accounts.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Document ID matching the request ID."
+        },
+        "fromUid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the requester."
+        },
+        "fromKey": {
+          "type": "string",
+          "description": "Canonical player key of the requester (fb:<fromUid>)."
+        },
+        "fromCode": {
+          "type": "string",
+          "description": "Requester's AP-XXXXXX friend code."
+        },
+        "fromNickname": {
+          "type": "string",
+          "description": "Requester's nickname."
+        },
+        "toUid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the recipient."
+        },
+        "toKey": {
+          "type": "string",
+          "description": "Canonical player key of the recipient (fb:<toUid>)."
+        },
+        "toCode": {
+          "type": "string",
+          "description": "Recipient's AP-XXXXXX friend code."
+        },
+        "toNickname": {
+          "type": "string",
+          "description": "Recipient's nickname."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["pending", "accepted", "declined"],
+          "description": "Current status of the friend request."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the request was sent."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the request was updated."
+        }
+      },
+      "required": [
+        "id",
+        "fromUid",
+        "fromKey",
+        "fromCode",
+        "fromNickname",
+        "toUid",
+        "toKey",
+        "toCode",
+        "toNickname",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -123,6 +274,18 @@
     "/users/{userId}/history/{historyId}": {
       "schema": { "$ref": "#/entities/PlayHistoryEntry" },
       "description": "Owner-only subcollection of multiplayer play history including direct connections."
+    },
+    "/users/{userId}/friends/{friendDocId}": {
+      "schema": { "$ref": "#/entities/UserFriend" },
+      "description": "Owner-only subcollection of confirmed friends for durable cross-instance persistence."
+    },
+    "/publicProfiles/{userId}": {
+      "schema": { "$ref": "#/entities/PublicFriendProfile" },
+      "description": "Authenticated-readable, owner-writable non-PII friend search directory."
+    },
+    "/friendRequests/{requestId}": {
+      "schema": { "$ref": "#/entities/CloudFriendRequest" },
+      "description": "Sender/recipient scoped cross-instance friend requests."
     }
   }
 }

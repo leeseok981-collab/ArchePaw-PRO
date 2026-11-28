@@ -15,7 +15,7 @@
     user-select: none;
     -webkit-touch-callout: none;
     -webkit-tap-highlight-color: transparent;
-    font-family: 'Noto Sans KR', system-ui, -apple-system, sans-serif;
+    font-family: 'Noto Sans KR', 'Noto Sans JP', system-ui, -apple-system, sans-serif;
     background-color: #12161c;
     color: #f3efe6;
     -webkit-font-smoothing: antialiased;
@@ -28,7 +28,15 @@
 }
 
 .font-display {
-  font-family: 'Cinzel', 'Noto Sans KR', serif;
+  font-family: 'Cinzel', 'Noto Sans KR', 'Noto Sans JP', serif;
+}
+
+.font-hero-title {
+  font-family: 'Cinzel', 'Hahmlet', 'Noto Sans KR', 'Noto Sans JP', serif;
+  text-shadow:
+    0 2px 0 rgba(255, 255, 255, 0.16),
+    0 6px 24px rgba(0, 0, 0, 0.88),
+    0 0 28px rgba(250, 204, 21, 0.2);
 }
 
 .font-mono-num {
@@ -55,6 +63,73 @@
   animation: floatUpFade 1.25s cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
 
+@keyframes uiBackdropIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes uiPanelIn {
+  from {
+    opacity: 0;
+    transform: translateY(12px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes uiStepIn {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes uiToastIn {
+  from {
+    opacity: 0;
+    transform: translate(-50%, -10px) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: translate(-50%, 0) scale(1);
+  }
+}
+
+.animate-ui-backdrop {
+  animation: uiBackdropIn 180ms ease-out both;
+}
+
+.animate-ui-panel {
+  animation: uiPanelIn 240ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.animate-ui-step {
+  animation: uiStepIn 220ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.animate-ui-toast {
+  animation: uiToastIn 220ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-ui-backdrop,
+  .animate-ui-panel,
+  .animate-ui-step,
+  .animate-ui-toast {
+    animation: none !important;
+  }
+}
+
 /* Hide scrollbars cleanly on compact horizontal mobile strips */
 .no-scrollbar::-webkit-scrollbar {
   display: none;
@@ -62,4 +137,42 @@
 .no-scrollbar {
   -ms-overflow-style: none;
   scrollbar-width: none;
+}
+
+/* Mobile touch-action & Action RPG HUD Surface Primitives */
+.touch-none-game {
+  touch-action: none;
+  overscroll-behavior: none;
+}
+
+.rpg-hud-panel {
+  background: linear-gradient(180deg, rgba(14, 20, 30, 0.94) 0%, rgba(8, 12, 19, 0.96) 100%);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.08),
+    0 12px 32px rgba(0, 0, 0, 0.6);
+  backdrop-filter: blur(10px);
+}
+
+.rpg-hud-gold-rim {
+  border-color: rgba(230, 180, 60, 0.42);
+  box-shadow:
+    inset 0 1px 0 rgba(253, 230, 138, 0.14),
+    0 10px 28px rgba(0, 0, 0, 0.65);
+}
+
+@keyframes mapPingPulse {
+  0%,
+  100% {
+    transform: scale(0.95);
+    opacity: 0.95;
+  }
+  50% {
+    transform: scale(1.35);
+    opacity: 0.35;
+  }
+}
+
+.animate-map-ping {
+  animation: mapPingPulse 1.6s cubic-bezier(0.22, 1, 0.36, 1) infinite;
 }

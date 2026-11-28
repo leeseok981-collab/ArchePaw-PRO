@@ -35,11 +35,11 @@ export const TrialTowerModal: React.FC<TrialTowerModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-40 flex items-center justify-center bg-[#090d14]/84 p-3 sm:p-4"
+      className="fixed inset-0 z-40 flex items-center justify-center bg-[#090d14]/84 p-3 sm:p-4 animate-ui-backdrop"
       onClick={onClose}
     >
       <div
-        className="w-full max-w-4xl max-h-[88vh] flex flex-col rounded-2xl bg-[#131922] border border-[#62e5ff]/35 shadow-2xl overflow-hidden"
+        className="w-full max-w-4xl max-h-[88vh] flex flex-col rounded-2xl bg-[#131922] border border-[#62e5ff]/35 shadow-2xl overflow-hidden animate-ui-panel"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}

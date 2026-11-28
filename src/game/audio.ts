@@ -1,8 +1,9 @@
 /**
  * Procedural Web Audio synthesizer for ArchePaw MMORPG prototype.
  * Includes footsteps, chopping, mining, rain ambience, thunder, anvil forging,
- * quest fanfare, and an adaptive Day/Night crossfading BGM engine.
+ * quest fanfare, monster vocals, water/cavern ambience, and adaptive BGM.
  */
+import type { MonsterSpecies } from './types';
 
 // Musical note frequencies (Hz)
 const N = {
@@ -712,28 +713,30 @@ export class SoundEngine {
     nightFactor: number;
     rainBlend: number;
     active: boolean;
+    inWaterfallCavern?: boolean;
   }): void {
-    const { dt, elapsed, waterfallDist, windStrength, nightFactor, rainBlend, active } = params;
+    const { dt, elapsed, waterfallDist, windStrength, nightFactor, rainBlend, active, inWaterfallCavern } = params;
     const sfxScale = this.muted || !active ? 0 : this.masterVolume * this.sfxVolume;
 
-    // 1. Waterfall spatial distance attenuation (full at <= 10m, smooth quadratic rolloff to 0 at 72m)
+    // 1. Waterfall spatial distance attenuation (or continuous cavern rush inside hidden cavern)
     const clampedDist = Math.max(0, waterfallDist);
-    const proximity =
-      clampedDist <= 10
+    const proximity = inWaterfallCavern
+      ? 0.92
+      : clampedDist <= 10
         ? 1
         : clampedDist >= 72
           ? 0
           : Math.pow(1 - (clampedDist - 10) / 62, 2);
-    this.currentWaterfallLevel = proximity * 0.23;
+    this.currentWaterfallLevel = proximity * (inWaterfallCavern ? 0.25 : 0.23);
 
     // 2. Wind intensity with slow organic gust swell
     const gust = 0.55 + 0.45 * Math.sin(elapsed * 0.37) * Math.cos(elapsed * 0.19);
     const windNorm = Math.max(0.12, Math.min(1.3, windStrength));
-    this.currentWindLevel = (0.012 + windNorm * 0.042 * (0.72 + gust * 0.45));
+    this.currentWindLevel = inWaterfallCavern ? 0.008 : (0.012 + windNorm * 0.042 * (0.72 + gust * 0.45));
 
     // 3. Forest canopy rustling (brighter & fuller during daytime breeze, softer hushed at night)
     const dayAmount = Math.max(0, 1 - nightFactor);
-    this.currentForestLevel = (0.008 + dayAmount * 0.014 + windNorm * 0.011) * (1 - rainBlend * 0.45);
+    this.currentForestLevel = inWaterfallCavern ? 0 : (0.008 + dayAmount * 0.014 + windNorm * 0.011) * (1 - rainBlend * 0.45);
 
     if (!this.ctx || this.ctx.state !== 'running') return;
     if (sfxScale > 0.005) {
@@ -744,8 +747,8 @@ export class SoundEngine {
     if (this.waterfallGain && this.waterfallLowFilter && this.waterfallSprayFilter) {
       this.waterfallGain.gain.setTargetAtTime(this.currentWaterfallLevel * sfxScale, now, 0.1);
       // Closer to waterfall = brighter crisp mist & deeper rumble; farther = muffled low rush
-      this.waterfallLowFilter.frequency.setTargetAtTime(340 + proximity * 320, now, 0.16);
-      this.waterfallSprayFilter.frequency.setTargetAtTime(1450 + proximity * 1150, now, 0.16);
+      this.waterfallLowFilter.frequency.setTargetAtTime((inWaterfallCavern ? 290 : 340) + proximity * 320, now, 0.16);
+      this.waterfallSprayFilter.frequency.setTargetAtTime((inWaterfallCavern ? 1280 : 1450) + proximity * 1150, now, 0.16);
     }
 
     if (this.windGain && this.windFilter) {
@@ -1024,9 +1027,21 @@ export class SoundEngine {
     osc.stop(now + 0.13);
   }
 
-  public playFootstep(sprinting: boolean, wetGround = false): void {
+  public playFootstep(
+    sprinting: boolean,
+    surfaceOrWet: boolean | 'grass' | 'wood' | 'stone' | 'water' = false,
+  ): void {
     const ctx = this.ensureContext();
     if (!ctx || !this.noiseBuffer) return;
+
+    const surface: 'grass' | 'wood' | 'stone' | 'water' =
+      typeof surfaceOrWet === 'string'
+        ? surfaceOrWet
+        : surfaceOrWet
+          ? 'water'
+          : 'grass';
+    const scale = this.masterVolume * this.sfxVolume;
+    if (scale <= 0.01) return;
 
     const now = ctx.currentTime;
     const src = ctx.createBufferSource();
@@ -1034,21 +1049,43 @@ export class SoundEngine {
 
     const filter = ctx.createBiquadFilter();
     filter.type = 'bandpass';
-    const baseFreq = wetGround ? 820 : sprinting ? 480 : 340;
-    filter.frequency.setValueAtTime(baseFreq + Math.random() * 140, now);
-    filter.Q.setValueAtTime(wetGround ? 2.1 : 1.4, now);
+    const baseFreq =
+      surface === 'water'
+        ? 1120
+        : surface === 'stone'
+          ? 760
+          : surface === 'wood'
+            ? 520
+            : sprinting
+              ? 560
+              : 420;
+    filter.frequency.setValueAtTime(baseFreq + Math.random() * 160, now);
+    filter.Q.setValueAtTime(surface === 'water' ? 1.8 : surface === 'stone' ? 2.4 : 1.5, now);
 
     const gain = ctx.createGain();
-    const vol = sprinting ? 0.08 : 0.045;
+    const vol = (sprinting ? 0.18 : 0.125) * scale * (surface === 'water' ? 1.15 : 1.0);
     gain.gain.setValueAtTime(0.001, now);
-    gain.gain.linearRampToValueAtTime(vol, now + 0.012);
-    gain.gain.exponentialRampToValueAtTime(0.0008, now + 0.075);
+    gain.gain.linearRampToValueAtTime(vol, now + 0.01);
+    gain.gain.exponentialRampToValueAtTime(0.0008, now + (surface === 'water' ? 0.13 : 0.085));
 
     src.connect(filter);
     filter.connect(gain);
     gain.connect(ctx.destination);
+    src.start(now, Math.random() * 0.4, surface === 'water' ? 0.14 : 0.1);
 
-    src.start(now, Math.random() * 0.4, 0.09);
+    // Subtle crisp heel-tap / splash low-end thud so footsteps read clearly over BGM
+    const thud = ctx.createOscillator();
+    const tGain = ctx.createGain();
+    thud.type = surface === 'wood' || surface === 'stone' ? 'triangle' : 'sine';
+    const thudFreq = surface === 'wood' ? 175 : surface === 'stone' ? 215 : surface === 'water' ? 290 : 125;
+    thud.frequency.setValueAtTime(thudFreq + Math.random() * 22, now);
+    thud.frequency.exponentialRampToValueAtTime(Math.max(48, thudFreq * 0.45), now + 0.065);
+    tGain.gain.setValueAtTime((sprinting ? 0.09 : 0.062) * scale, now);
+    tGain.gain.exponentialRampToValueAtTime(0.0008, now + 0.07);
+    thud.connect(tGain);
+    tGain.connect(ctx.destination);
+    thud.start(now);
+    thud.stop(now + 0.075);
   }
 
   public playJump(): void {
@@ -1480,6 +1517,316 @@ export class SoundEngine {
       osc.start(t);
       osc.stop(t + 0.36);
     });
+  }
+
+  public playDoorToggle(opening: boolean): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const scale = this.masterVolume * this.sfxVolume;
+    if (scale <= 0.01) return;
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const g = ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(opening ? 185 : 275, now);
+    osc.frequency.exponentialRampToValueAtTime(opening ? 320 : 120, now + 0.16);
+    g.gain.setValueAtTime(0.11 * scale, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.18);
+    osc.connect(g);
+    g.connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.19);
+  }
+
+  public playWaterSplash(intensity = 1): void {
+    const ctx = this.ensureContext();
+    if (!ctx || !this.noiseBuffer) return;
+    const scale = this.masterVolume * this.sfxVolume * Math.max(0.3, Math.min(1.5, intensity));
+    if (scale <= 0.01) return;
+    const now = ctx.currentTime;
+    const src = ctx.createBufferSource();
+    src.buffer = this.noiseBuffer;
+    const bp = ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(1450, now);
+    bp.frequency.exponentialRampToValueAtTime(520, now + 0.28);
+    bp.Q.setValueAtTime(1.1, now);
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.001, now);
+    g.gain.linearRampToValueAtTime(0.18 * scale, now + 0.02);
+    g.gain.exponentialRampToValueAtTime(0.0008, now + 0.32);
+    src.connect(bp);
+    bp.connect(g);
+    g.connect(ctx.destination);
+    src.start(now, Math.random() * 0.4, 0.35);
+
+    const drop = ctx.createOscillator();
+    const dg = ctx.createGain();
+    drop.type = 'sine';
+    drop.frequency.setValueAtTime(420, now + 0.04);
+    drop.frequency.exponentialRampToValueAtTime(860, now + 0.15);
+    dg.gain.setValueAtTime(0.08 * scale, now + 0.04);
+    dg.gain.exponentialRampToValueAtTime(0.001, now + 0.17);
+    drop.connect(dg);
+    dg.connect(ctx.destination);
+    drop.start(now + 0.04);
+    drop.stop(now + 0.18);
+  }
+
+  public playWaterSkill(kind: 'tidal_slash' | 'abyssal_vortex'): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const scale = this.masterVolume * this.sfxVolume;
+    if (scale <= 0.01) return;
+    const now = ctx.currentTime;
+    this.playWaterSplash(kind === 'abyssal_vortex' ? 1.35 : 1.05);
+    const notes = kind === 'tidal_slash' ? [330, 493.88, 659.25] : [196, 293.66, 392, 587.33];
+    notes.forEach((freq, idx) => {
+      const t = now + idx * 0.055;
+      const osc = ctx.createOscillator();
+      const g = ctx.createGain();
+      osc.type = kind === 'abyssal_vortex' && idx === 0 ? 'sawtooth' : 'sine';
+      osc.frequency.setValueAtTime(freq, t);
+      osc.frequency.exponentialRampToValueAtTime(freq * (kind === 'tidal_slash' ? 1.35 : 0.72), t + 0.28);
+      g.gain.setValueAtTime(0.095 * scale, t);
+      g.gain.exponentialRampToValueAtTime(0.001, t + 0.32);
+      osc.connect(g);
+      g.connect(ctx.destination);
+      osc.start(t);
+      osc.stop(t + 0.34);
+    });
+  }
+
+  public playCavernEnter(): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const scale = this.masterVolume * this.sfxVolume;
+    if (scale <= 0.01) return;
+    const now = ctx.currentTime;
+    this.playWaterSplash(1.4);
+    const chord = [220, 329.63, 440, 659.25, 880];
+    chord.forEach((f, i) => {
+      const t = now + i * 0.09;
+      const osc = ctx.createOscillator();
+      const g = ctx.createGain();
+      osc.type = i === 0 ? 'triangle' : 'sine';
+      osc.frequency.setValueAtTime(f, t);
+      g.gain.setValueAtTime(0.001, t);
+      g.gain.linearRampToValueAtTime(0.11 * scale, t + 0.05);
+      g.gain.exponentialRampToValueAtTime(0.0008, t + 1.35);
+      osc.connect(g);
+      g.connect(ctx.destination);
+      osc.start(t);
+      osc.stop(t + 1.4);
+    });
+  }
+
+  public playWaveDropIntro(): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const scale = this.masterVolume * this.sfxVolume;
+    if (scale <= 0.01) return;
+    const now = ctx.currentTime;
+
+    // Abyssal sub drop & surge
+    const sub = ctx.createOscillator();
+    const subG = ctx.createGain();
+    sub.type = 'sawtooth';
+    sub.frequency.setValueAtTime(140, now);
+    sub.frequency.exponentialRampToValueAtTime(42, now + 1.15);
+    const lp = ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.setValueAtTime(360, now);
+    subG.gain.setValueAtTime(0.001, now);
+    subG.gain.linearRampToValueAtTime(0.24 * scale, now + 0.14);
+    subG.gain.exponentialRampToValueAtTime(0.001, now + 1.25);
+    sub.connect(lp);
+    lp.connect(subG);
+    subG.connect(ctx.destination);
+    sub.start(now);
+    sub.stop(now + 1.28);
+
+    // Shimmering hydro-crown chord
+    [293.66, 440, 587.33, 880, 1174.66].forEach((freq, idx) => {
+      const t = now + 0.18 + idx * 0.11;
+      const osc = ctx.createOscillator();
+      const g = ctx.createGain();
+      osc.type = idx % 2 === 0 ? 'triangle' : 'sine';
+      osc.frequency.setValueAtTime(freq, t);
+      g.gain.setValueAtTime(0.001, t);
+      g.gain.linearRampToValueAtTime(0.12 * scale, t + 0.04);
+      g.gain.exponentialRampToValueAtTime(0.0008, t + 1.2);
+      osc.connect(g);
+      g.connect(ctx.destination);
+      osc.start(t);
+      osc.stop(t + 1.24);
+    });
+    this.playWaterSplash(1.45);
+  }
+
+  public playWaveDropPattern(patternId: number): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const scale = this.masterVolume * this.sfxVolume;
+    if (scale <= 0.01) return;
+    const now = ctx.currentTime;
+    const mode = patternId % 4;
+    if (mode === 0) {
+      this.playWaterSplash(1.25);
+    } else if (mode === 1) {
+      const osc = ctx.createOscillator();
+      const g = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(520 + (patternId % 7) * 55, now);
+      osc.frequency.exponentialRampToValueAtTime(190, now + 0.24);
+      g.gain.setValueAtTime(0.13 * scale, now);
+      g.gain.exponentialRampToValueAtTime(0.001, now + 0.26);
+      osc.connect(g);
+      g.connect(ctx.destination);
+      osc.start(now);
+      osc.stop(now + 0.27);
+    } else if (mode === 2) {
+      const osc = ctx.createOscillator();
+      const g = ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(145, now);
+      osc.frequency.exponentialRampToValueAtTime(48, now + 0.32);
+      g.gain.setValueAtTime(0.18 * scale, now);
+      g.gain.exponentialRampToValueAtTime(0.001, now + 0.34);
+      osc.connect(g);
+      g.connect(ctx.destination);
+      osc.start(now);
+      osc.stop(now + 0.35);
+      this.playWaterSplash(1.0);
+    } else {
+      [440, 660].forEach((f, idx) => {
+        const t = now + idx * 0.06;
+        const osc = ctx.createOscillator();
+        const g = ctx.createGain();
+        osc.type = 'sawtooth';
+        osc.frequency.setValueAtTime(f + patternId * 8, t);
+        osc.frequency.exponentialRampToValueAtTime(f * 0.6, t + 0.18);
+        g.gain.setValueAtTime(0.08 * scale, t);
+        g.gain.exponentialRampToValueAtTime(0.001, t + 0.2);
+        osc.connect(g);
+        g.connect(ctx.destination);
+        osc.start(t);
+        osc.stop(t + 0.21);
+      });
+    }
+  }
+
+  public playMonsterAggro(species: MonsterSpecies): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const scale = this.masterVolume * this.sfxVolume;
+    if (scale <= 0.01) return;
+    const now = ctx.currentTime;
+
+    const isWater =
+      species === 'water_slime' ||
+      species === 'water_spirit' ||
+      species === 'coral_crab' ||
+      species === 'wave_drop_boss' ||
+      species === 'coastal_titan_boss' ||
+      species === 'azure_dragon_boss';
+    const isWolfOrTiger =
+      species === 'frost_wolf' ||
+      species === 'ember_wolf' ||
+      species === 'gale_wolf' ||
+      species === 'alpha_frost_boss' ||
+      species === 'white_tiger_boss';
+    const isBat = species === 'fire_bat';
+    const isSlime = species.endsWith('_slime');
+    const isSpirit = species.endsWith('_spirit');
+
+    if (isWater && species === 'wave_drop_boss') {
+      this.playBossRoar();
+      this.playWaterSplash(1.2);
+      return;
+    }
+
+    const osc = ctx.createOscillator();
+    const lp = ctx.createBiquadFilter();
+    const g = ctx.createGain();
+    lp.type = 'lowpass';
+
+    if (isBat) {
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(760 + Math.random() * 140, now);
+      osc.frequency.exponentialRampToValueAtTime(1240, now + 0.09);
+      osc.frequency.exponentialRampToValueAtTime(480, now + 0.24);
+      lp.frequency.setValueAtTime(2400, now);
+      g.gain.setValueAtTime(0.095 * scale, now);
+      g.gain.exponentialRampToValueAtTime(0.001, now + 0.26);
+    } else if (species === 'rock_mole') {
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(118 + Math.random() * 20, now);
+      osc.frequency.linearRampToValueAtTime(148, now + 0.14);
+      osc.frequency.exponentialRampToValueAtTime(64, now + 0.34);
+      lp.frequency.setValueAtTime(420, now);
+      g.gain.setValueAtTime(0.13 * scale, now);
+      g.gain.exponentialRampToValueAtTime(0.001, now + 0.36);
+    } else if (isWolfOrTiger) {
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(species === 'gale_wolf' ? 280 + Math.random() * 50 : 240 + Math.random() * 45, now);
+      osc.frequency.linearRampToValueAtTime(species === 'gale_wolf' ? 430 : 360, now + 0.14);
+      osc.frequency.exponentialRampToValueAtTime(145, now + 0.36);
+      lp.frequency.setValueAtTime(species === 'gale_wolf' ? 1250 : 950, now);
+      g.gain.setValueAtTime(0.11 * scale, now);
+      g.gain.exponentialRampToValueAtTime(0.001, now + 0.38);
+    } else if (isSlime || isSpirit) {
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(isWater ? 340 : 410, now);
+      osc.frequency.exponentialRampToValueAtTime(isWater ? 640 : 720, now + 0.12);
+      osc.frequency.exponentialRampToValueAtTime(280, now + 0.22);
+      lp.frequency.setValueAtTime(1600, now);
+      g.gain.setValueAtTime(0.095 * scale, now);
+      g.gain.exponentialRampToValueAtTime(0.001, now + 0.24);
+    } else {
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(155 + Math.random() * 28, now);
+      osc.frequency.exponentialRampToValueAtTime(72, now + 0.28);
+      lp.frequency.setValueAtTime(480, now);
+      g.gain.setValueAtTime(0.13 * scale, now);
+      g.gain.exponentialRampToValueAtTime(0.001, now + 0.3);
+    }
+
+    osc.connect(lp);
+    lp.connect(g);
+    g.connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.4);
+    if (isWater) this.playWaterSplash(0.65);
+  }
+
+  public playMonsterAttack(species: MonsterSpecies, isBoss: boolean): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const scale = this.masterVolume * this.sfxVolume;
+    if (scale <= 0.01) return;
+    const now = ctx.currentTime;
+    const isWater =
+      species === 'water_slime' ||
+      species === 'water_spirit' ||
+      species === 'coral_crab' ||
+      species === 'wave_drop_boss' ||
+      species === 'coastal_titan_boss' ||
+      species === 'azure_dragon_boss';
+    const osc = ctx.createOscillator();
+    const g = ctx.createGain();
+    osc.type = isBoss ? 'sawtooth' : species === 'fire_bat' ? 'square' : 'triangle';
+    const startFreq = isBoss ? 140 : species === 'fire_bat' ? 420 : species === 'rock_mole' ? 130 : 210;
+    const endFreq = isBoss ? 52 : species === 'fire_bat' ? 160 : species === 'rock_mole' ? 58 : 85;
+    osc.frequency.setValueAtTime(startFreq, now);
+    osc.frequency.exponentialRampToValueAtTime(endFreq, now + (isBoss ? 0.24 : 0.15));
+    g.gain.setValueAtTime((isBoss ? 0.15 : 0.1) * scale, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + (isBoss ? 0.26 : 0.17));
+    osc.connect(g);
+    g.connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.28);
+    if (isWater) this.playWaterSplash(isBoss ? 1.1 : 0.7);
   }
 
   /**

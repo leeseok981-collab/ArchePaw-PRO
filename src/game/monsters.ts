@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import {
+  ELEMENT_META,
   ElementKind,
   MonsterSpecies,
   SPIRIT_RANK_META,
@@ -8,6 +9,7 @@ import {
   getMonsterElementProfile,
 } from './types';
 import { getTerrainHeight } from './terrain';
+import { tr, tx } from '../i18n';
 
 export type MonsterBehaviorState =
   | 'idle_patrol'
@@ -17,6 +19,13 @@ export type MonsterBehaviorState =
   | 'siege_structure'
   | 'celebrate_break'
   | 'return_home';
+
+export interface HpBarRig {
+  sprite: THREE.Sprite;
+  update: (hp: number, maxHp: number, respawnSec?: number) => void;
+  dispose: () => void;
+  lastRenderedHp?: number;
+}
 
 export interface WorldMonster {
   id: string;
@@ -38,6 +47,12 @@ export interface WorldMonster {
   lowerLegs?: THREE.Group[];
   tail?: THREE.Object3D;
   tailSegments?: THREE.Group[];
+  drillNose?: THREE.Object3D;
+  leftClaw?: THREE.Object3D;
+  rightClaw?: THREE.Object3D;
+  leftWing?: THREE.Object3D;
+  rightWing?: THREE.Object3D;
+  hpBar?: HpBarRig;
   // Mid-boss & nocturnal visual FX
   auraRing?: THREE.Mesh;
   orbitalGroup?: THREE.Group;
@@ -93,7 +108,7 @@ export interface WorldMonster {
   isDead: boolean;
   respawnTimer: number;
   respawnDuration: number;
-  drops: { leather: number; fang: number; essence: number; iron?: number; crystal?: number };
+  drops: { leather: number; fang: number; essence: number; iron?: number; crystal?: number; flame_stone?: number };
   expReward: number;
 }
 
@@ -418,6 +433,89 @@ function createSlimeTexture(
   tex.anisotropy = 4;
   tex.colorSpace = THREE.SRGBColorSpace;
   return tex;
+}
+
+export function createHpBarSprite(
+  name: string,
+  element: ElementKind,
+  isBoss: boolean,
+): HpBarRig {
+  const canvas = document.createElement('canvas');
+  canvas.width = 320;
+  canvas.height = 76;
+  const ctx = canvas.getContext('2d')!;
+
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  const mat = new THREE.SpriteMaterial({
+    map: texture,
+    transparent: true,
+    depthTest: false,
+  });
+  const sprite = new THREE.Sprite(mat);
+  sprite.scale.set(isBoss ? 3.8 : 2.35, isBoss ? 0.92 : 0.56, 1);
+  sprite.renderOrder = 10;
+  sprite.visible = false;
+
+  const meta = ELEMENT_META[element] ?? ELEMENT_META.earth;
+  const elemColor = meta.hex;
+
+  const rig: HpBarRig = {
+    sprite,
+    lastRenderedHp: undefined,
+    update: (hp: number, maxHp: number, respawnSec = 0) => {
+      rig.lastRenderedHp = hp;
+      ctx.clearRect(0, 0, 320, 76);
+
+      ctx.fillStyle = 'rgba(12, 18, 22, 0.86)';
+      ctx.beginPath();
+      ctx.roundRect(6, 6, 308, 64, 12);
+      ctx.fill();
+      ctx.strokeStyle = isBoss ? elemColor : 'rgba(255,255,255,0.22)';
+      ctx.lineWidth = isBoss ? 3 : 2;
+      ctx.stroke();
+
+      const elemLabel = tr(meta.shortLabel);
+      const translatedName = tr(name);
+      ctx.font = '700 17px sans-serif';
+      ctx.fillStyle = '#FAF8F2';
+      ctx.textAlign = 'left';
+      const displayName = translatedName.length > 13 ? `${translatedName.slice(0, 12)}…` : translatedName;
+      ctx.fillText(`[${elemLabel}] ${displayName}`, 18, 30);
+
+      ctx.font = '600 14px monospace';
+      ctx.textAlign = 'right';
+      if (hp <= 0 && respawnSec > 0) {
+        ctx.fillStyle = '#FDE047';
+        const sec = Math.ceil(respawnSec);
+        ctx.fillText(tx(`부활 ${sec}s`, `Respawn ${sec}s`, `復活 ${sec}s`), 302, 30);
+      } else {
+        ctx.fillStyle = '#E2E8F0';
+        ctx.fillText(`${Math.max(0, Math.ceil(hp))}/${maxHp}`, 302, 30);
+      }
+
+      ctx.fillStyle = 'rgba(255,255,255,0.14)';
+      ctx.beginPath();
+      ctx.roundRect(18, 42, 284, 16, 6);
+      ctx.fill();
+
+      const ratio = Math.max(0, Math.min(1, hp / Math.max(1, maxHp)));
+      if (ratio > 0) {
+        ctx.fillStyle = isBoss ? elemColor : '#22C55E';
+        ctx.beginPath();
+        ctx.roundRect(18, 42, Math.max(8, 284 * ratio), 16, 6);
+        ctx.fill();
+      }
+
+      texture.needsUpdate = true;
+    },
+    dispose: () => {
+      texture.dispose();
+      mat.dispose();
+    },
+  };
+
+  return rig;
 }
 
 export class MonsterLibrary {
@@ -1096,6 +1194,11 @@ export class MonsterLibrary {
     const tailSegments: THREE.Group[] = [];
     let headPivot: THREE.Group | undefined;
     let tail: THREE.Object3D | undefined;
+    let drillNose: THREE.Object3D | undefined;
+    let leftClaw: THREE.Object3D | undefined;
+    let rightClaw: THREE.Object3D | undefined;
+    let leftWing: THREE.Object3D | undefined;
+    let rightWing: THREE.Object3D | undefined;
 
     const isBoss =
       species === 'elder_tusk_boss' ||
@@ -1105,11 +1208,14 @@ export class MonsterLibrary {
       species === 'azure_dragon_boss' ||
       species === 'white_tiger_boss' ||
       species === 'vermilion_phoenix_boss' ||
-      species === 'black_tortoise_boss';
+      species === 'black_tortoise_boss' ||
+      species === 'wave_drop_boss';
 
     // Ground contact shadow
     const shadowRadius =
-      species === 'azure_dragon_boss' || species === 'black_tortoise_boss'
+      species === 'wave_drop_boss'
+        ? 2.25
+        : species === 'azure_dragon_boss' || species === 'black_tortoise_boss'
         ? 2.15
         : species === 'vermilion_phoenix_boss' || species === 'white_tiger_boss'
           ? 1.85
@@ -1121,9 +1227,9 @@ export class MonsterLibrary {
                 ? 1.65
                 : species === 'coastal_titan_boss'
                   ? 1.6
-                  : species === 'frost_wolf' || species === 'ember_wolf'
+                  : species === 'frost_wolf' || species === 'ember_wolf' || species === 'gale_wolf'
                     ? 0.84
-                    : species === 'meadow_boar'
+                    : species === 'meadow_boar' || species === 'rock_mole' || species === 'coral_crab'
                       ? 0.78
                       : 0.7;
     const shadowGeo = this.trackGeo(new THREE.CircleGeometry(shadowRadius, 24));
@@ -1146,7 +1252,9 @@ export class MonsterLibrary {
 
     if (isBoss) {
       const auraHex =
-        species === 'azure_dragon_boss'
+        species === 'wave_drop_boss'
+          ? 0x38bdf8
+          : species === 'azure_dragon_boss'
           ? 0x0ea5e9
           : species === 'white_tiger_boss'
             ? 0x67ffd8
@@ -3537,6 +3645,406 @@ export class MonsterLibrary {
           headPivot.add(leaf);
         }
       }
+    } else if (species === 'wave_drop_boss') {
+      // 폭포의 수호자 · 웨이브 드롭 (Abyssal Hydro Sovereign)
+      const waveBodyMat = new THREE.MeshPhysicalMaterial({
+        color: 0x0ea5e9,
+        emissive: 0x0369a1,
+        emissiveIntensity: 0.58,
+        roughness: 0.12,
+        metalness: 0.14,
+        clearcoat: 1.0,
+        clearcoatRoughness: 0.06,
+        transparent: true,
+        opacity: 0.92,
+      });
+      const waveCoreMat = new THREE.MeshStandardMaterial({
+        color: 0xa5f3fc,
+        emissive: 0x38bdf8,
+        emissiveIntensity: 1.7,
+        roughness: 0.15,
+      });
+      const waveCrownMat = new THREE.MeshStandardMaterial({
+        color: 0xfef08a,
+        emissive: 0x0284c7,
+        emissiveIntensity: 0.65,
+        roughness: 0.24,
+        metalness: 0.55,
+      });
+      this.disposables.push(waveBodyMat, waveCoreMat, waveCrownMat);
+
+      headPivot = new THREE.Group();
+      headPivot.position.set(0, 1.95, 0);
+      bodyGroup.add(headPivot);
+
+      // Sculpted Giant Water-Drop Sovereign Torso + Inner Tidal Pearl Core
+      const dropTorso = new THREE.Mesh(this.trackGeo(new THREE.SphereGeometry(1.18, 22, 18)), waveBodyMat);
+      dropTorso.scale.set(1.06, 1.28, 1.02);
+      headPivot.add(dropTorso);
+      hitMeshes.push(dropTorso);
+
+      const upperPeak = new THREE.Mesh(this.trackGeo(new THREE.ConeGeometry(0.86, 1.35, 16)), waveBodyMat);
+      upperPeak.position.set(0, 1.32, 0);
+      headPivot.add(upperPeak);
+      hitMeshes.push(upperPeak);
+
+      const corePearl = new THREE.Mesh(this.trackGeo(new THREE.OctahedronGeometry(0.58, 1)), waveCoreMat);
+      corePearl.position.set(0, 0.1, 0.08);
+      headPivot.add(corePearl);
+
+      // Luminous sapphire eyes + tidal brow crest
+      for (const side of [-1, 1] as const) {
+        const eye = new THREE.Mesh(this.trackGeo(new THREE.SphereGeometry(0.16, 10, 10)), waveCoreMat);
+        eye.position.set(side * 0.42, 0.22, 1.06);
+        headPivot.add(eye);
+        const wingFin = new THREE.Mesh(this.trackGeo(new THREE.ConeGeometry(0.45, 1.95, 6)), waveBodyMat);
+        wingFin.position.set(side * 1.35, 0.25, -0.2);
+        wingFin.rotation.z = -side * 0.85;
+        wingFin.rotation.y = side * 0.35;
+        headPivot.add(wingFin);
+        legs.push(wingFin as unknown as THREE.Group);
+      }
+
+      // Gilded Trident-Wave Crown Ring around summit
+      const crownRing = new THREE.Mesh(this.trackGeo(new THREE.TorusGeometry(0.92, 0.08, 8, 24)), waveCrownMat);
+      crownRing.rotation.x = Math.PI * 0.48;
+      crownRing.position.set(0, 1.48, 0);
+      headPivot.add(crownRing);
+
+      // Swirling lower cascade skirt + 5 tail wave segments
+      const lowerCone = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(0.95, 0.45, 1.45, 14)), waveBodyMat);
+      lowerCone.position.set(0, 0.78, 0);
+      bodyGroup.add(lowerCone);
+      hitMeshes.push(lowerCone);
+
+      let prevSeg: THREE.Group = bodyGroup;
+      for (let t = 0; t < 5; t++) {
+        const seg = new THREE.Group();
+        seg.position.set(0, t === 0 ? 0.85 : 0, t === 0 ? -0.95 : -0.68);
+        const segMesh = new THREE.Mesh(
+          this.trackGeo(new THREE.SphereGeometry(0.48 - t * 0.065, 12, 10)),
+          t % 2 === 0 ? waveBodyMat : waveCoreMat,
+        );
+        seg.add(segMesh);
+        prevSeg.add(seg);
+        tailSegments.push(seg);
+        prevSeg = seg;
+      }
+    } else if (species === 'rock_mole') {
+      const furMat = cloneMat(this.boarFurMat);
+      furMat.color.setHex(0x6b4b35);
+      const crustMat = cloneMat(this.bossGolemStoneMat);
+      crustMat.color.setHex(0x7c6552);
+      const noseMat = cloneMat(this.earthSlimeCoreMat);
+      const clawMat = cloneMat(this.bossIronMat);
+      clawMat.color.setHex(0xe2e8f0);
+
+      const torso = new THREE.Mesh(this.trackGeo(new THREE.SphereGeometry(0.64, 14, 12)), furMat);
+      torso.scale.set(1.12, 0.84, 1.24);
+      torso.position.y = 0.52;
+      bodyGroup.add(torso);
+      hitMeshes.push(torso);
+
+      const plateOffsets: [number, number, number, number][] = [
+        [0, 0.86, -0.1, 0.58],
+        [0, 0.82, -0.44, 0.48],
+        [0, 0.84, 0.26, 0.5],
+      ];
+      for (const [px, py, pz, r] of plateOffsets) {
+        const plate = new THREE.Mesh(this.trackGeo(new THREE.DodecahedronGeometry(r, 0)), crustMat);
+        plate.scale.set(1.32, 0.52, 0.82);
+        plate.position.set(px, py, pz);
+        bodyGroup.add(plate);
+        hitMeshes.push(plate);
+      }
+
+      headPivot = new THREE.Group();
+      headPivot.position.set(0, 0.58, 0.64);
+      bodyGroup.add(headPivot);
+
+      const head = new THREE.Mesh(this.trackGeo(new THREE.SphereGeometry(0.4, 12, 10)), furMat);
+      headPivot.add(head);
+      hitMeshes.push(head);
+
+      const brow = new THREE.Mesh(this.trackGeo(new THREE.DodecahedronGeometry(0.34, 0)), crustMat);
+      brow.scale.set(1.15, 0.5, 0.9);
+      brow.position.set(0, 0.24, 0.02);
+      headPivot.add(brow);
+
+      const noseCollar = new THREE.Mesh(this.trackGeo(new THREE.TorusGeometry(0.14, 0.03, 6, 12)), clawMat);
+      noseCollar.position.set(0, -0.02, 0.36);
+      const nose = new THREE.Mesh(this.trackGeo(new THREE.ConeGeometry(0.14, 0.34, 6)), noseMat);
+      nose.rotation.x = Math.PI / 2;
+      nose.position.set(0, -0.02, 0.52);
+      headPivot.add(noseCollar, nose);
+      drillNose = nose;
+
+      for (const [ox, oy, oz] of [[-0.22, 1.08, -0.08], [0.22, 1.06, -0.24], [0, 1.06, 0.24]]) {
+        const ore = new THREE.Mesh(this.trackGeo(new THREE.OctahedronGeometry(0.1, 0)), noseMat);
+        ore.position.set(ox, oy, oz);
+        bodyGroup.add(ore);
+      }
+
+      for (const side of [-1, 1] as const) {
+        const eye = new THREE.Mesh(this.trackGeo(new THREE.SphereGeometry(0.055, 8, 8)), this.eyeDarkMat);
+        eye.position.set(side * 0.2, 0.1, 0.34);
+        const ear = new THREE.Mesh(this.trackGeo(new THREE.SphereGeometry(0.1, 8, 6)), furMat);
+        ear.scale.set(0.6, 1, 0.8);
+        ear.position.set(side * 0.36, 0.14, -0.1);
+        headPivot.add(eye, ear);
+
+        const pawGroup = new THREE.Group();
+        pawGroup.position.set(side * 0.54, 0.24, 0.44);
+        const paw = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.28, 0.15, 0.36)), furMat);
+        paw.position.y = -0.06;
+        pawGroup.add(paw);
+        for (let c = -1; c <= 1; c++) {
+          const claw = new THREE.Mesh(this.trackGeo(new THREE.ConeGeometry(0.036, 0.24, 5)), clawMat);
+          claw.rotation.x = Math.PI / 2.2;
+          claw.position.set(c * 0.08, -0.08, 0.26);
+          pawGroup.add(claw);
+        }
+        bodyGroup.add(pawGroup);
+        legs.push(pawGroup);
+      }
+    } else if (species === 'coral_crab') {
+      const shellMat = new THREE.MeshPhysicalMaterial({
+        color: 0x0369a1,
+        roughness: 0.24,
+        metalness: 0.16,
+        clearcoat: 0.92,
+        clearcoatRoughness: 0.12,
+      });
+      const bellyMat = new THREE.MeshStandardMaterial({
+        color: 0xe0f2fe,
+        roughness: 0.55,
+      });
+      const coralMat = cloneMat(this.waterSlimeCoreMat);
+      coralMat.color.setHex(0x38bdf8);
+      const reefMat = new THREE.MeshStandardMaterial({
+        color: 0xfb7185,
+        emissive: 0xbe123c,
+        emissiveIntensity: 0.22,
+        roughness: 0.45,
+      });
+      this.disposables.push(shellMat, bellyMat, reefMat);
+
+      const carapace = new THREE.Mesh(this.trackGeo(new THREE.DodecahedronGeometry(0.72, 1)), shellMat);
+      carapace.scale.set(1.34, 0.54, 0.94);
+      carapace.position.y = 0.54;
+      bodyGroup.add(carapace);
+      hitMeshes.push(carapace);
+
+      const belly = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(0.64, 0.54, 0.14, 12)), bellyMat);
+      belly.scale.set(1.22, 1, 0.86);
+      belly.position.y = 0.34;
+      bodyGroup.add(belly);
+
+      headPivot = new THREE.Group();
+      headPivot.position.set(0, 0.84, 0.18);
+      bodyGroup.add(headPivot);
+
+      const coralBranches: [number, number, number, number, number][] = [
+        [-0.28, 0.12, -0.25, 0.25, 0.44],
+        [0.24, 0.1, -0.32, -0.22, 0.36],
+        [0.02, 0.14, -0.08, 0.08, 0.32],
+      ];
+      for (const [cx, cy, cz, rz, h] of coralBranches) {
+        const branch = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(0.052, 0.085, h, 7)), reefMat);
+        branch.position.set(cx, cy, cz);
+        branch.rotation.z = rz;
+        const tip = new THREE.Mesh(this.trackGeo(new THREE.SphereGeometry(0.068, 8, 8)), coralMat);
+        tip.position.set(cx - Math.sin(rz) * h * 0.5, cy + Math.cos(rz) * h * 0.5, cz);
+        headPivot.add(branch, tip);
+      }
+
+      for (const side of [-1, 1] as const) {
+        const stalk = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(0.04, 0.05, 0.28, 6)), shellMat);
+        stalk.position.set(side * 0.26, 0.02, 0.32);
+        stalk.rotation.z = -side * 0.18;
+        const eye = new THREE.Mesh(this.trackGeo(new THREE.SphereGeometry(0.08, 10, 10)), this.eyeDarkMat);
+        eye.position.set(side * 0.29, 0.16, 0.34);
+        headPivot.add(stalk, eye);
+
+        const clawGroup = new THREE.Group();
+        clawGroup.position.set(side * 0.72, 0.5, 0.4);
+        const arm = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(0.085, 0.075, 0.44, 7)), shellMat);
+        arm.position.set(side * 0.04, 0, 0.03);
+        arm.rotation.set(0.6, 0, -side * 0.5);
+        const upperClaw = new THREE.Mesh(this.trackGeo(new THREE.SphereGeometry(0.26, 10, 8)), coralMat);
+        upperClaw.scale.set(0.85, 0.6, 1.35);
+        upperClaw.position.set(side * 0.2, 0.1, 0.3);
+        hitMeshes.push(upperClaw);
+        const lowerClaw = new THREE.Mesh(this.trackGeo(new THREE.ConeGeometry(0.13, 0.36, 6)), coralMat);
+        lowerClaw.rotation.x = Math.PI / 2 + 0.15;
+        lowerClaw.position.set(side * 0.19, -0.05, 0.34);
+        clawGroup.add(arm, upperClaw, lowerClaw);
+        bodyGroup.add(clawGroup);
+        if (side === -1) leftClaw = clawGroup;
+        else rightClaw = clawGroup;
+
+        for (let i = 0; i < 3; i++) {
+          const legGroup = new THREE.Group();
+          legGroup.position.set(side * 0.72, 0.38, 0.08 - i * 0.25);
+          const upperLeg = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(0.052, 0.042, 0.36, 6)), shellMat);
+          upperLeg.rotation.z = side * 0.78;
+          const lowerLeg = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(0.042, 0.025, 0.4, 6)), coralMat);
+          lowerLeg.position.set(side * 0.22, -0.18, 0);
+          lowerLeg.rotation.z = -side * 0.22;
+          legGroup.add(upperLeg, lowerLeg);
+          bodyGroup.add(legGroup);
+          legs.push(legGroup);
+        }
+      }
+    } else if (species === 'fire_bat') {
+      const bodyMat = new THREE.MeshPhysicalMaterial({
+        color: 0x3b1818,
+        roughness: 0.72,
+        sheen: 0.55,
+        sheenColor: new THREE.Color(0xf97316),
+      });
+      const flameMat = cloneMat(this.phoenixFlameMat);
+      const wingMembraneMat = new THREE.MeshPhysicalMaterial({
+        color: 0x9a3412,
+        emissive: 0xc2410c,
+        emissiveIntensity: 0.45,
+        roughness: 0.35,
+        transparent: true,
+        opacity: 0.88,
+        side: THREE.DoubleSide,
+      });
+      this.disposables.push(bodyMat, wingMembraneMat);
+
+      const torso = new THREE.Mesh(this.trackGeo(new THREE.SphereGeometry(0.42, 14, 12)), bodyMat);
+      torso.scale.set(0.95, 1.12, 0.92);
+      torso.position.y = 1.24;
+      bodyGroup.add(torso);
+      hitMeshes.push(torso);
+
+      headPivot = new THREE.Group();
+      headPivot.position.set(0, 1.54, 0.22);
+      bodyGroup.add(headPivot);
+
+      const head = new THREE.Mesh(this.trackGeo(new THREE.SphereGeometry(0.3, 12, 10)), bodyMat);
+      headPivot.add(head);
+      hitMeshes.push(head);
+
+      for (const side of [-1, 1] as const) {
+        const eye = new THREE.Mesh(this.trackGeo(new THREE.SphereGeometry(0.058, 8, 8)), flameMat);
+        eye.position.set(side * 0.12, 0.04, 0.28);
+        const fang = new THREE.Mesh(this.trackGeo(new THREE.ConeGeometry(0.03, 0.12, 5)), this.tuskMat);
+        fang.rotation.x = Math.PI;
+        fang.position.set(side * 0.08, -0.13, 0.26);
+        const ear = new THREE.Mesh(this.trackGeo(new THREE.ConeGeometry(0.12, 0.36, 5)), bodyMat);
+        ear.position.set(side * 0.2, 0.32, -0.06);
+        ear.rotation.z = -side * 0.22;
+        const earInner = new THREE.Mesh(this.trackGeo(new THREE.ConeGeometry(0.065, 0.22, 5)), flameMat);
+        earInner.position.set(side * 0.2, 0.29, -0.02);
+        earInner.rotation.z = -side * 0.22;
+        headPivot.add(eye, fang, ear, earInner);
+
+        const wing = new THREE.Group();
+        wing.position.set(side * 0.32, 1.3, 0);
+
+        const bone = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(0.038, 0.028, 1.18, 6)), bodyMat);
+        bone.rotation.z = Math.PI / 2;
+        bone.position.set(side * 0.58, 0.1, 0.16);
+
+        const thumbClaw = new THREE.Mesh(this.trackGeo(new THREE.ConeGeometry(0.038, 0.15, 5)), this.tuskMat);
+        thumbClaw.rotation.x = Math.PI / 3;
+        thumbClaw.position.set(side * 0.58, 0.18, 0.26);
+
+        const membrane = new THREE.Mesh(this.trackGeo(new THREE.PlaneGeometry(1.16, 0.64, 2, 1)), wingMembraneMat);
+        membrane.rotation.x = -Math.PI / 2;
+        membrane.position.set(side * 0.58, 0.02, -0.06);
+
+        const wingTip = new THREE.Mesh(this.trackGeo(new THREE.ConeGeometry(0.13, 0.4, 5)), flameMat);
+        wingTip.rotation.z = -side * Math.PI / 2;
+        wingTip.position.set(side * 1.22, 0.06, 0.08);
+
+        wing.add(bone, thumbClaw, membrane, wingTip);
+        bodyGroup.add(wing);
+        if (side === -1) leftWing = wing;
+        else rightWing = wing;
+      }
+
+      const tailFlame = new THREE.Mesh(this.trackGeo(new THREE.ConeGeometry(0.14, 0.48, 6)), flameMat);
+      tailFlame.rotation.x = -0.95;
+      tailFlame.position.set(0, 0.94, -0.44);
+      bodyGroup.add(tailFlame);
+      tail = tailFlame;
+    } else if (species === 'gale_wolf') {
+      const furMat = cloneMat(this.wolfBellyMat);
+      furMat.color.setHex(0xe2e8f0);
+      const darkFurMat = cloneMat(this.wolfDarkMat);
+      darkFurMat.color.setHex(0x64748b);
+      const galeMat = cloneMat(this.windSlimeCoreMat);
+      galeMat.color.setHex(0xbae6fd);
+      const eyeMat = cloneMat(this.wolfEyeMat);
+
+      const torso = new THREE.Mesh(this.trackGeo(new THREE.CapsuleGeometry(0.35, 0.8, 6, 12)), furMat);
+      torso.rotation.x = Math.PI / 2;
+      torso.position.y = 0.84;
+      bodyGroup.add(torso);
+      hitMeshes.push(torso);
+
+      const mane = new THREE.Mesh(this.trackGeo(new THREE.ConeGeometry(0.48, 0.7, 8)), galeMat);
+      mane.rotation.x = -Math.PI / 2.6;
+      mane.position.set(0, 1.04, 0.44);
+      bodyGroup.add(mane);
+
+      headPivot = new THREE.Group();
+      headPivot.position.set(0, 1.18, 0.72);
+      bodyGroup.add(headPivot);
+
+      const skull = new THREE.Mesh(this.trackGeo(new THREE.DodecahedronGeometry(0.34, 1)), furMat);
+      skull.scale.set(0.95, 0.88, 1.1);
+      headPivot.add(skull);
+      hitMeshes.push(skull);
+
+      const muzzle = new THREE.Mesh(this.trackGeo(new THREE.ConeGeometry(0.17, 0.4, 7)), furMat);
+      muzzle.rotation.x = Math.PI / 2;
+      muzzle.position.set(0, -0.05, 0.34);
+      const nose = new THREE.Mesh(this.trackGeo(new THREE.SphereGeometry(0.052, 8, 8)), darkFurMat);
+      nose.position.set(0, -0.02, 0.52);
+      headPivot.add(muzzle, nose);
+
+      for (const side of [-1, 1] as const) {
+        const ear = new THREE.Mesh(this.trackGeo(new THREE.ConeGeometry(0.1, 0.28, 5)), darkFurMat);
+        ear.position.set(side * 0.19, 0.3, -0.06);
+        ear.rotation.z = -side * 0.16;
+        const eye = new THREE.Mesh(this.trackGeo(new THREE.SphereGeometry(0.048, 8, 8)), eyeMat);
+        eye.position.set(side * 0.15, 0.06, 0.26);
+        headPivot.add(ear, eye);
+      }
+
+      const tailGroup = new THREE.Group();
+      tailGroup.position.set(0, 0.92, -0.64);
+      const tailMesh = new THREE.Mesh(this.trackGeo(new THREE.ConeGeometry(0.19, 0.8, 7)), galeMat);
+      tailMesh.rotation.x = -0.95;
+      tailMesh.position.set(0, 0.16, -0.26);
+      tailGroup.add(tailMesh);
+      bodyGroup.add(tailGroup);
+      tail = tailGroup;
+
+      const wolfLegs: [number, number][] = [
+        [-0.23, 0.44],
+        [0.23, 0.44],
+        [-0.23, -0.44],
+        [0.23, -0.44],
+      ];
+      for (const [lx, lz] of wolfLegs) {
+        const hip = new THREE.Group();
+        hip.position.set(lx, 0.62, lz);
+        const leg = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(0.095, 0.07, 0.58, 8)), furMat);
+        leg.position.y = -0.29;
+        const paw = new THREE.Mesh(this.trackGeo(new THREE.SphereGeometry(0.095, 8, 8)), darkFurMat);
+        paw.scale.set(1, 0.55, 1.25);
+        paw.position.set(0, -0.57, 0.04);
+        hip.add(leg, paw);
+        bodyGroup.add(hip);
+        legs.push(hip);
+      }
     }
 
     bodyGroup.traverse((child) => {
@@ -3560,7 +4068,7 @@ export class MonsterLibrary {
         radius: number;
         interactRadius: number;
         respawnDuration: number;
-        drops: { leather: number; fang: number; essence: number; iron?: number; crystal?: number };
+        drops: { leather: number; fang: number; essence: number; iron?: number; crystal?: number; flame_stone?: number };
         expReward: number;
       }
     > = {
@@ -3751,7 +4259,7 @@ export class MonsterLibrary {
         radius: 1.68,
         interactRadius: 5.0,
         respawnDuration: 65,
-        drops: { leather: 5, fang: 6, essence: 12, iron: 4, crystal: 4 },
+        drops: { leather: 5, fang: 6, essence: 12, iron: 4, crystal: 4, flame_stone: 1 },
         expReward: 290,
       },
       black_tortoise_boss: {
@@ -3814,19 +4322,83 @@ export class MonsterLibrary {
         drops: { leather: 6, fang: 4, essence: 10, iron: 8, crystal: 5 },
         expReward: 340,
       },
+      wave_drop_boss: {
+        label: '폭포의 수호자 · 웨이브 드롭',
+        bossTitle: '숨겨진 심연 폭포 동굴의 지배자 (27패턴)',
+        maxHp: 1450,
+        attackDamage: 28,
+        moveSpeed: 3.85,
+        radius: 1.85,
+        interactRadius: 5.5,
+        respawnDuration: 99999,
+        drops: { leather: 4, fang: 4, essence: 16, iron: 4, crystal: 8 },
+        expReward: 650,
+      },
+      rock_mole: {
+        label: '대지 바위 두더지',
+        maxHp: 88,
+        attackDamage: 14,
+        moveSpeed: 3.25,
+        radius: 0.74,
+        interactRadius: 3.2,
+        respawnDuration: 24,
+        drops: { leather: 2, fang: 1, essence: 3, iron: 2 },
+        expReward: 48,
+      },
+      coral_crab: {
+        label: '심해 산호 게',
+        maxHp: 96,
+        attackDamage: 15,
+        moveSpeed: 3.05,
+        radius: 0.78,
+        interactRadius: 3.25,
+        respawnDuration: 24,
+        drops: { leather: 1, fang: 2, essence: 4, crystal: 1 },
+        expReward: 52,
+      },
+      fire_bat: {
+        label: '화산 박쥐',
+        maxHp: 84,
+        attackDamage: 16,
+        moveSpeed: 4.35,
+        radius: 0.72,
+        interactRadius: 3.3,
+        respawnDuration: 22,
+        drops: { leather: 2, fang: 2, essence: 4, crystal: 1 },
+        expReward: 56,
+      },
+      gale_wolf: {
+        label: '서부 돌풍 늑대',
+        maxHp: 108,
+        attackDamage: 18,
+        moveSpeed: 4.85,
+        radius: 0.8,
+        interactRadius: 3.3,
+        respawnDuration: 24,
+        drops: { leather: 3, fang: 3, essence: 4, crystal: 1 },
+        expReward: 64,
+      },
     };
 
     const isNightOnly = species === 'night_skeleton' || species === 'night_wraith';
-    const isAggressive = isBoss || isNightOnly || species === 'frost_wolf' || species === 'ember_wolf';
+    const isAggressive =
+      isBoss ||
+      isNightOnly ||
+      species === 'frost_wolf' ||
+      species === 'ember_wolf' ||
+      species === 'fire_bat' ||
+      species === 'gale_wolf';
     const breakReactKind: 'roar' | 'leap' | 'howl' =
       species === 'forest_slime' ||
       species === 'water_slime' ||
       species === 'fire_slime' ||
       species === 'wind_slime' ||
-      species === 'earth_slime'
+      species === 'earth_slime' ||
+      species === 'fire_bat'
         ? 'leap'
         : species === 'frost_wolf' ||
             species === 'ember_wolf' ||
+            species === 'gale_wolf' ||
             species === 'alpha_frost_boss' ||
             species === 'white_tiger_boss' ||
             species === 'night_wraith'
@@ -3952,6 +4524,21 @@ export class MonsterLibrary {
       halo.rotation.x = Math.PI * 0.44;
       orbitalGroup.add(halo);
       bodyGroup.add(orbitalGroup);
+    } else if (species === 'wave_drop_boss') {
+      // Orbiting 6 hydro pearls around Wave Drop
+      orbitalGroup = new THREE.Group();
+      orbitalGroup.position.y = 2.05;
+      const wdOrbGeo = this.trackGeo(new THREE.SphereGeometry(0.18, 10, 10));
+      for (let k = 0; k < 6; k++) {
+        const ang = (k / 6) * Math.PI * 2;
+        const orb = new THREE.Mesh(wdOrbGeo, this.waterSlimeCoreMat);
+        orb.position.set(Math.cos(ang) * 1.95, Math.sin(k * 1.5) * 0.25, Math.sin(ang) * 1.95);
+        orbitalGroup.add(orb);
+      }
+      const halo = new THREE.Mesh(this.trackGeo(new THREE.TorusGeometry(1.95, 0.045, 6, 28)), this.waterSlimeCoreMat);
+      halo.rotation.x = Math.PI * 0.45;
+      orbitalGroup.add(halo);
+      bodyGroup.add(orbitalGroup);
     }
 
     const headHeightMap: Record<MonsterSpecies, number> = {
@@ -3977,10 +4564,21 @@ export class MonsterLibrary {
       white_tiger_boss: 2.95,
       vermilion_phoenix_boss: 3.55,
       black_tortoise_boss: 3.1,
+      wave_drop_boss: 3.7,
+      rock_mole: 1.5,
+      coral_crab: 1.55,
+      fire_bat: 2.05,
+      gale_wolf: 1.8,
     };
 
     const cfg = specMap[species];
     const elemProfile = getMonsterElementProfile(species);
+    const headHeight = headHeightMap[species] ?? 1.8;
+    const hpBar = createHpBarSprite(cfg.label, elemProfile.element, isBoss);
+    hpBar.sprite.position.y = headHeight + (isBoss ? 0.85 : 0.58);
+    hpBar.update(cfg.maxHp, cfg.maxHp);
+    group.add(hpBar.sprite);
+
     return {
       id,
       species,
@@ -4000,6 +4598,12 @@ export class MonsterLibrary {
       lowerLegs,
       tail,
       tailSegments,
+      drillNose,
+      leftClaw,
+      rightClaw,
+      leftWing,
+      rightWing,
+      hpBar,
       auraRing,
       orbitalGroup,
       telegraphGroup,
@@ -4013,7 +4617,7 @@ export class MonsterLibrary {
       yaw: Math.random() * Math.PI * 2,
       radius: cfg.radius,
       interactRadius: cfg.interactRadius,
-      headHeight: headHeightMap[species] ?? 1.8,
+      headHeight,
       hp: cfg.maxHp,
       maxHp: cfg.maxHp,
       attackDamage: cfg.attackDamage,
@@ -4178,6 +4782,16 @@ export class MonsterLibrary {
       m.telegraphFill = telegraphFill;
     }
 
+    if (m.hpBar) {
+      m.group.remove(m.hpBar.sprite);
+      m.hpBar.dispose();
+    }
+    const spiritHpBar = createHpBarSprite(m.label, m.element, m.isBoss);
+    spiritHpBar.sprite.position.y = m.headHeight + (m.isBoss ? 0.85 : 0.58);
+    spiritHpBar.update(m.hp, m.maxHp);
+    m.group.add(spiritHpBar.sprite);
+    m.hpBar = spiritHpBar;
+
     return m;
   }
 
@@ -4302,6 +4916,16 @@ export class MonsterLibrary {
     crown.rotation.x = Math.PI / 2;
     crown.position.y = m.headHeight - 0.22;
     m.group.add(crown);
+
+    if (m.hpBar) {
+      m.group.remove(m.hpBar.sprite);
+      m.hpBar.dispose();
+    }
+    const trialHpBar = createHpBarSprite(m.label, m.element, true);
+    trialHpBar.sprite.position.y = m.headHeight + 0.85;
+    trialHpBar.update(m.hp, m.maxHp);
+    m.group.add(trialHpBar.sprite);
+    m.hpBar = trialHpBar;
 
     return m;
   }

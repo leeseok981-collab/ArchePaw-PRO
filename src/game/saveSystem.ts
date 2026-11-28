@@ -1,6 +1,9 @@
+import { tx } from '../i18n';
 import {
+  AnySkillId,
   ArmorId,
   DailyQuestId,
+  ExtraSkillId,
   FoodId,
   GameMode,
   HotbarItemId,
@@ -9,6 +12,8 @@ import {
   HousingKind,
   HousingMaterial,
   Inventory,
+  JewelId,
+  MonsterSpecies,
   PlayerClassId,
   PlayerUpgrades,
   ProficiencyId,
@@ -20,10 +25,12 @@ import {
   WeatherKind,
   WorldRecord,
 } from './types';
+import type { PlayerStatistics } from './userConfig';
 
 export const SAVE_STORAGE_KEY = 'archepaw_world_save_v1';
 export const WORLDS_INDEX_KEY = 'archepaw_worlds_list_v1';
 export const WORLD_SAVE_PREFIX = 'archepaw_world_data_v1_';
+export const WORLDS_MIGRATED_KEY = 'archepaw_worlds_migrated_v1';
 export const DAILY_QUESTS_STORAGE_KEY = 'archepaw_daily_quests_v1';
 
 export interface DailyQuestSaveState {
@@ -97,6 +104,9 @@ export interface SavedHousingItem {
   isDoorOpen?: boolean;
   durability?: number;
   maxDurability?: number;
+  farmSeed?: 'carrot_seed' | 'berry_seed' | 'wheat_seed' | null;
+  farmProgress?: number;
+  farmWatered?: boolean;
   ownerId?: string;
 }
 
@@ -164,11 +174,17 @@ export interface GameSaveData {
     bossesDefeated?: number;
     trialTowerMaxFloor?: number;
     observedNightWildlife: boolean;
+    detailedStats?: Partial<PlayerStatistics>;
   };
   skillMastery?: {
     points: number;
     ranks: Record<WarriorSkillId, number>;
+    extraRanks?: Partial<Record<ExtraSkillId, number>>;
+    equippedSlots?: AnySkillId[];
   };
+  advancementTier?: 0 | 1 | 2;
+  capturedMonsters?: MonsterSpecies[];
+  equippedJewels?: Array<JewelId | null>;
   proficiencies?: Record<ProficiencyId, ProficiencyState>;
   claimedQuests: QuestId[];
   dailyQuests?: DailyQuestSaveState;
@@ -188,26 +204,48 @@ export interface GameSaveData {
 
 const VALID_HOUSING_KINDS: HousingKind[] = [
   'floor',
+  'balcony',
+  'porch_stairs',
+  'bridge_deck',
+  'treehouse_deck',
   'wall',
   'half_wall',
+  'gable_wall',
+  'arch_wall',
   'fence',
   'pillar',
   'doorway',
   'door',
+  'fence_gate',
+  'double_gate',
   'window_wall',
+  'shutter_window',
   'ceiling',
   'flat_roof',
   'roof',
+  'hip_roof',
+  'gazebo',
   'stairs',
   'wall_torch',
+  'banner',
   'ceiling_light',
   'bed',
   'chair',
+  'sofa',
   'table',
   'cabinet',
+  'bookshelf',
+  'rug',
+  'fireplace',
+  'garden_lantern',
+  'planter',
+  'campfire_pit',
+  'farm_plot',
+  'cooking_counter',
+  'workbench',
 ];
 
-const VALID_HOUSING_MATERIALS: HousingMaterial[] = ['wood', 'stone', 'half_timber', 'iron_fort'];
+const VALID_HOUSING_MATERIALS: HousingMaterial[] = ['wood', 'forest_log', 'stone', 'half_timber', 'iron_fort'];
 
 export const VALID_HOUSING_COLORS: HousingColorId[] = [
   'natural',
@@ -332,13 +370,14 @@ export function loadWorldList(): WorldRecord[] {
       }
     }
 
-    // One-time seamless migration if a legacy single-slot save exists and world list is empty
-    if (list.length === 0) {
+    // One-time seamless migration ONLY when world registry has never been initialized yet
+    const alreadyMigrated = window.localStorage.getItem(WORLDS_MIGRATED_KEY) === '1';
+    if (raw === null && list.length === 0 && !alreadyMigrated) {
       const legacy = loadGameFromStorage();
       if (legacy) {
         const migrated: WorldRecord = {
-          id: 'legacy_world_1',
-          name: legacy.worldName || '기존 아키포우 월드',
+          id: legacy.worldId || 'legacy_world_1',
+          name: legacy.worldName || tx('기존 아키포우 월드', 'Classic ArchePaw World', '既存のワールド'),
           gameMode: legacy.gameMode === 'creative' ? 'creative' : 'survival',
           isMultiplayer: Boolean(legacy.isMultiplayer),
           roomCode: legacy.roomCode || 'main',
@@ -353,6 +392,11 @@ export function loadWorldList(): WorldRecord[] {
         saveWorldList(list);
         window.localStorage.setItem(`${WORLD_SAVE_PREFIX}${migrated.id}`, JSON.stringify(legacy));
       }
+    }
+    try {
+      window.localStorage.setItem(WORLDS_MIGRATED_KEY, '1');
+    } catch {
+      // ignore storage errors
     }
 
     return list.sort((a, b) => (b.lastPlayedAt || 0) - (a.lastPlayedAt || 0));
@@ -377,7 +421,7 @@ export function createWorldRecord(params: {
   playerClass: PlayerClassId;
 }): WorldRecord {
   const now = Date.now();
-  const cleanName = params.name.trim().slice(0, 28) || '새로운 아키포우 월드';
+  const cleanName = params.name.trim().slice(0, 28) || tx('새로운 아키포우 월드', 'New ArchePaw World', '新しいアキポウ・ワールド');
   const cleanCode = params.isMultiplayer
     ? params.roomCode
         .trim()
@@ -443,12 +487,21 @@ export function loadWorldData(worldId: string): GameSaveData | null {
 }
 
 export function deleteWorldEntry(worldId: string): WorldRecord[] {
+  const existing = loadWorldList();
+  const next = existing.filter((w) => w.id !== worldId);
   try {
     window.localStorage.removeItem(`${WORLD_SAVE_PREFIX}${worldId}`);
+    window.localStorage.setItem(WORLDS_MIGRATED_KEY, '1');
+    const legacy = loadGameFromStorage();
+    if (
+      legacy &&
+      (legacy.worldId === worldId || worldId === 'legacy_world_1' || next.length === 0)
+    ) {
+      clearSavedGame();
+    }
   } catch {
     // ignore
   }
-  const next = loadWorldList().filter((w) => w.id !== worldId);
   saveWorldList(next);
   return next;
 }

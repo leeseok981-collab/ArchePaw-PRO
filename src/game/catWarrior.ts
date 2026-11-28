@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { ProceduralTexturePack } from './textures';
-import { ArmorId, EmoteId, PlayerClassId, WarriorSkillId, WeaponCategory, WeaponId } from './types';
+import { ArmorId, EmoteId, FoodId, PlayerClassId, WarriorSkillId, WeaponCategory, WeaponId } from './types';
 
 export interface CatWarriorRig {
   root: THREE.Group;
@@ -19,6 +19,7 @@ export interface CatWarriorRig {
   setClass: (classId: PlayerClassId) => void;
   setEquippedWeapon: (weaponId: WeaponId) => void;
   setEquippedArmor: (armorId: ArmorId) => void;
+  setHeldFood: (foodId: FoodId | null) => void;
   updateAnimation: (params: {
     dt: number;
     time: number;
@@ -28,6 +29,7 @@ export interface CatWarriorRig {
     isSprinting: boolean;
     isGrounded: boolean;
     isSwimming?: boolean;
+    isFlying?: boolean;
     verticalVel: number;
     swingTimer: number;
     swingCategory: WeaponCategory;
@@ -39,6 +41,8 @@ export interface CatWarriorRig {
     activeSkill?: WarriorSkillId | null;
     skillAnimProgress?: number; // 0 -> 1
     warcryActive?: boolean;
+    heldFood?: FoodId | null;
+    eatAnimProgress?: number; // 0 -> 1
   }) => void;
   dispose: () => void;
 }
@@ -49,9 +53,13 @@ export interface CatWarriorRig {
  *   rounded shoulder/elbow/wrist joints, and a continuous 7-joint overlapping S-curved tabby tail with zero gaps!)
  * - Fluid procedural locomotion (torso counter-twist, turn-leading head tilt, natural traveling-wave tail physics,
  *   weapon-specific chop / mine / slash swing arcs)
- * - 6 switchable composite 3D forged weapons & tools held directly in the right paw
+ * - 6+ switchable composite 3D forged weapons, tools & 8 edible 3D food items held directly in the right paw
  */
-export function createCatWarrior(textures: ProceduralTexturePack): CatWarriorRig {
+export function createCatWarrior(
+  textures: ProceduralTexturePack,
+  options?: { isRemote?: boolean },
+): CatWarriorRig {
+  const isRemote = Boolean(options?.isRemote);
   const geometries: THREE.BufferGeometry[] = [];
   const materials: THREE.Material[] = [];
 
@@ -595,6 +603,9 @@ export function createCatWarrior(textures: ProceduralTexturePack): CatWarriorRig
   const tabbyStripesGroup = new THREE.Group();
   headGroup.add(tabbyStripesGroup);
 
+  const cheekTuftsGroup = new THREE.Group();
+  headGroup.add(cheekTuftsGroup);
+
   for (const side of [-1, 1] as const) {
     const plushCheek = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.185, 16, 14)), furMat);
     plushCheek.scale.set(1.08, 0.85, 0.92);
@@ -604,7 +615,7 @@ export function createCatWarrior(textures: ProceduralTexturePack): CatWarriorRig
     const tuft1 = new THREE.Mesh(trackGeo(new THREE.ConeGeometry(0.055, 0.12, 8)), furMat);
     tuft1.rotation.z = -side * 1.48;
     tuft1.position.set(side * 0.435, -0.055, 0.05);
-    headGroup.add(tuft1);
+    cheekTuftsGroup.add(tuft1);
 
     const tuft2 = new THREE.Mesh(trackGeo(new THREE.ConeGeometry(0.045, 0.1, 8)), darkStripeMat);
     tuft2.rotation.z = -side * 1.65;
@@ -990,6 +1001,143 @@ export function createCatWarrior(textures: ProceduralTexturePack): CatWarriorRig
     archerQuiverGroup.add(strapBuckle);
   }
 
+  // (5) Martial Artist Red Forehead Headband with Back Knot & Trailing Ribbons
+  const martialHeadbandGroup = new THREE.Group();
+  martialHeadbandGroup.visible = false;
+  headGroup.add(martialHeadbandGroup);
+  {
+    const headbandRedMat = trackMat(
+      new THREE.MeshPhysicalMaterial({ color: 0xd63628, roughness: 0.72, sheen: 0.35, sheenColor: new THREE.Color(0xfca5a5) }),
+    );
+    const band = new THREE.Mesh(trackGeo(new THREE.TorusGeometry(0.362, 0.036, 12, 36)), headbandRedMat);
+    band.rotation.x = Math.PI / 2 + 0.02;
+    band.scale.set(1.08, 0.95, 1.0);
+    band.position.set(0, 0.235, 0.015);
+    martialHeadbandGroup.add(band);
+
+    const knot = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.046, 10, 8)), headbandRedMat);
+    knot.scale.set(1.15, 0.85, 0.9);
+    knot.position.set(0, 0.21, -0.34);
+    martialHeadbandGroup.add(knot);
+
+    for (const side of [-1, 1] as const) {
+      const tail = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.054, 0.18, 0.018)), headbandRedMat);
+      tail.position.set(side * 0.044, 0.1, -0.345);
+      tail.rotation.set(0.18, 0, side * 0.26);
+      martialHeadbandGroup.add(tail);
+    }
+  }
+
+  // (6) Spellblade Bicolour Silver-Grey Crown, Ears & Soft Rosy Cheeks (matching 마도사 turnaround)
+  const spellbladeCrownGroup = new THREE.Group();
+  spellbladeCrownGroup.visible = false;
+  headGroup.add(spellbladeCrownGroup);
+  {
+    const spellGreyFurMat = trackMat(
+      new THREE.MeshPhysicalMaterial({
+        bumpMap: textures.tabbyBump,
+        bumpScale: 0.014,
+        color: 0xa4aab4,
+        roughness: 0.86,
+        sheen: 0.38,
+        sheenColor: new THREE.Color(0xe2e8f0),
+      }),
+    );
+    const blushMat = trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0xf7b2c4,
+        roughness: 0.9,
+        transparent: true,
+        opacity: 0.55,
+      }),
+    );
+    for (const side of [-1, 1] as const) {
+      const sideCap = new THREE.Mesh(
+        trackGeo(new THREE.SphereGeometry(0.322, 18, 14, 0, Math.PI, 0, Math.PI * 0.72)),
+        spellGreyFurMat,
+      );
+      sideCap.scale.set(1.06, 0.95, 1.06);
+      sideCap.position.set(side * 0.128, 0.105, -0.025);
+      sideCap.rotation.set(-0.08, side * 0.44, -side * 0.36);
+      spellbladeCrownGroup.add(sideCap);
+
+      // Silver-grey outer ear shells matching the turnaround grey ears
+      const greyEar = new THREE.Group();
+      greyEar.position.set(side * 0.258, 0.285, 0.01);
+      greyEar.rotation.z = -side * 0.28;
+      greyEar.rotation.y = side * 0.18;
+      const gOuter = new THREE.Mesh(trackGeo(new THREE.ConeGeometry(0.154, 0.3, 14)), spellGreyFurMat);
+      gOuter.scale.set(1.05, 1.0, 0.69);
+      gOuter.position.set(0, 0.115, -0.005);
+      greyEar.add(gOuter);
+      spellbladeCrownGroup.add(greyEar);
+
+      // Soft cheek blush
+      const blush = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.048, 12, 10)), blushMat);
+      blush.scale.set(1.35, 0.72, 0.35);
+      blush.position.set(side * 0.225, -0.068, 0.335);
+      blush.rotation.y = side * 0.42;
+      spellbladeCrownGroup.add(blush);
+    }
+    const backCrown = new THREE.Mesh(
+      trackGeo(new THREE.SphereGeometry(0.382, 20, 14, 0, Math.PI * 2, 0, Math.PI * 0.58)),
+      spellGreyFurMat,
+    );
+    backCrown.scale.set(1.09, 0.95, 0.98);
+    backCrown.position.set(0, 0.08, -0.045);
+    backCrown.rotation.x = -0.38;
+    spellbladeCrownGroup.add(backCrown);
+  }
+
+  // (7) Summoner Dark Tattered Hood snugly framing Cat Face & Ears (matching 소환사 turnaround)
+  const summonerHoodGroup = new THREE.Group();
+  summonerHoodGroup.visible = false;
+  headGroup.add(summonerHoodGroup);
+  {
+    const hoodPlumMat = trackMat(
+      new THREE.MeshPhysicalMaterial({
+        color: 0x453b48,
+        roughness: 0.86,
+        sheen: 0.3,
+        sheenColor: new THREE.Color(0x7c6f82),
+        side: THREE.DoubleSide,
+      }),
+    );
+    const hoodBack = new THREE.Mesh(
+      trackGeo(new THREE.SphereGeometry(0.42, 28, 20, Math.PI * 0.34, Math.PI * 1.32, 0, Math.PI * 0.85)),
+      hoodPlumMat,
+    );
+    hoodBack.scale.set(1.06, 0.99, 1.06);
+    hoodBack.rotation.y = Math.PI * 0.5;
+    hoodBack.position.set(0, 0.025, -0.025);
+    summonerHoodGroup.add(hoodBack);
+
+    const cowlCurve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(-0.19, -0.27, 0.21),
+      new THREE.Vector3(-0.32, -0.15, 0.19),
+      new THREE.Vector3(-0.386, 0.06, 0.185),
+      new THREE.Vector3(-0.24, 0.28, 0.20),
+      new THREE.Vector3(0, 0.375, 0.19),
+      new THREE.Vector3(0.24, 0.28, 0.20),
+      new THREE.Vector3(0.386, 0.06, 0.185),
+      new THREE.Vector3(0.32, -0.15, 0.19),
+      new THREE.Vector3(0.19, -0.27, 0.21),
+    ]);
+    const hoodRim = new THREE.Mesh(trackGeo(new THREE.TubeGeometry(cowlCurve, 32, 0.028, 10, false)), hoodPlumMat);
+    summonerHoodGroup.add(hoodRim);
+
+    const hoodForeheadPeak = new THREE.Mesh(trackGeo(new THREE.ConeGeometry(0.068, 0.095, 4)), hoodPlumMat);
+    hoodForeheadPeak.scale.set(1.15, 1.0, 0.42);
+    hoodForeheadPeak.rotation.x = Math.PI + 0.22;
+    hoodForeheadPeak.position.set(0, 0.348, 0.202);
+    summonerHoodGroup.add(hoodForeheadPeak);
+
+    const hoodTailNub = new THREE.Mesh(trackGeo(new THREE.ConeGeometry(0.082, 0.2, 10)), hoodPlumMat);
+    hoodTailNub.position.set(0, 0.21, -0.445);
+    hoodTailNub.rotation.x = -1.32;
+    summonerHoodGroup.add(hoodTailNub);
+  }
+
   // ---------------- LEFT ARM (parented to torso with seamless shoulder & elbow) ----------------
   const leftArm = new THREE.Group();
   leftArm.position.set(-0.31, 0.18, 0.02);
@@ -1017,6 +1165,26 @@ export function createCatWarrior(textures: ProceduralTexturePack): CatWarriorRig
   const lPaw = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.078, 14, 12)), furMat);
   lPaw.position.y = -0.155;
   lForearm.add(lPaw);
+
+  // Bare-handed Martial Artist wrist/hand bandage wraps (left)
+  const knuckleWrapMat = trackMat(new THREE.MeshStandardMaterial({ color: 0xf1e6cf, roughness: 0.82 }));
+  const knuckleTrimMat = trackMat(new THREE.MeshStandardMaterial({ color: 0xd63628, roughness: 0.72 }));
+  const lKnuckleWrap = new THREE.Group();
+  lKnuckleWrap.visible = false;
+  lForearm.add(lKnuckleWrap);
+  {
+    const wBand = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.088, 0.084, 0.095, 14)), knuckleWrapMat);
+    wBand.position.y = -0.12;
+    lKnuckleWrap.add(wBand);
+    const pawBand = new THREE.Mesh(trackGeo(new THREE.TorusGeometry(0.076, 0.018, 8, 14)), knuckleWrapMat);
+    pawBand.rotation.x = Math.PI / 2;
+    pawBand.position.y = -0.155;
+    lKnuckleWrap.add(pawBand);
+    const lStrip = new THREE.Mesh(trackGeo(new THREE.TorusGeometry(0.087, 0.011, 6, 14)), knuckleTrimMat);
+    lStrip.rotation.x = Math.PI / 2;
+    lStrip.position.y = -0.095;
+    lKnuckleWrap.add(lStrip);
+  }
 
   // Round Wooden Shield with Steel Riveted Rim, Gold Trim & Raised 3D Paw Emblem
   const shieldGroup = new THREE.Group();
@@ -1095,6 +1263,23 @@ export function createCatWarrior(textures: ProceduralTexturePack): CatWarriorRig
   rPaw.position.y = -0.155;
   rForearm.add(rPaw);
 
+  const rKnuckleWrap = new THREE.Group();
+  rKnuckleWrap.visible = false;
+  rForearm.add(rKnuckleWrap);
+  {
+    const wBand = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.088, 0.084, 0.095, 14)), knuckleWrapMat);
+    wBand.position.y = -0.12;
+    rKnuckleWrap.add(wBand);
+    const pawBand = new THREE.Mesh(trackGeo(new THREE.TorusGeometry(0.076, 0.018, 8, 14)), knuckleWrapMat);
+    pawBand.rotation.x = Math.PI / 2;
+    pawBand.position.y = -0.155;
+    rKnuckleWrap.add(pawBand);
+    const rStrip = new THREE.Mesh(trackGeo(new THREE.TorusGeometry(0.087, 0.011, 6, 14)), knuckleTrimMat);
+    rStrip.rotation.x = Math.PI / 2;
+    rStrip.position.y = -0.095;
+    rKnuckleWrap.add(rStrip);
+  }
+
   // Weapon mount socket inside right paw
   const weaponSocket = new THREE.Group();
   weaponSocket.position.set(0.02, -0.155, 0.07);
@@ -1103,7 +1288,218 @@ export function createCatWarrior(textures: ProceduralTexturePack): CatWarriorRig
 
   const swordLight = new THREE.PointLight(0x4be3ff, 0.6, 7.5, 1.8);
   swordLight.position.set(0, 0.42, 0.08);
-  weaponSocket.add(swordLight);
+  if (!isRemote) {
+    weaponSocket.add(swordLight);
+  }
+
+  // Edible 3D Food socket inside right paw (shown when holding or eating food)
+  const foodSocket = new THREE.Group();
+  foodSocket.position.set(0.01, -0.155, 0.08);
+  foodSocket.visible = false;
+  rForearm.add(foodSocket);
+
+  const foodMeshes: Record<FoodId, THREE.Group> = {
+    apple: new THREE.Group(),
+    berry: new THREE.Group(),
+    mushroom: new THREE.Group(),
+    honey: new THREE.Group(),
+    coconut: new THREE.Group(),
+    cactus_fruit: new THREE.Group(),
+    carrot: new THREE.Group(),
+    meat: new THREE.Group(),
+    wheat: new THREE.Group(),
+    carrot_soup: new THREE.Group(),
+    berry_jam: new THREE.Group(),
+    honey_wheat_bread: new THREE.Group(),
+    grilled_skewer: new THREE.Group(),
+    royal_steak: new THREE.Group(),
+  };
+
+  {
+    const leafMat = trackMat(new THREE.MeshStandardMaterial({ color: 0x3fa34d, roughness: 0.72 }));
+    const stemMat = trackMat(new THREE.MeshStandardMaterial({ color: 0x6b4423, roughness: 0.85 }));
+
+    // 1) Crisp Red Apple
+    const appleMat = trackMat(new THREE.MeshPhysicalMaterial({ color: 0xef4444, roughness: 0.28, clearcoat: 0.45 }));
+    const aBody = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.115, 12, 10)), appleMat);
+    aBody.scale.set(1.02, 0.94, 1.02);
+    foodMeshes.apple.add(aBody);
+    const aStem = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.012, 0.016, 0.065, 6)), stemMat);
+    aStem.position.set(0, 0.115, 0);
+    foodMeshes.apple.add(aStem);
+    const aLeaf = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.042, 8, 6)), leafMat);
+    aLeaf.scale.set(1.2, 0.25, 0.65);
+    aLeaf.position.set(0.045, 0.135, 0);
+    aLeaf.rotation.z = 0.45;
+    foodMeshes.apple.add(aLeaf);
+
+    // 2) Wild Berry Cluster
+    const berryMat = trackMat(new THREE.MeshPhysicalMaterial({ color: 0xf43f5e, roughness: 0.3, clearcoat: 0.5 }));
+    const bOffsets: Array<[number, number, number, number]> = [
+      [0, 0.02, 0, 0.068],
+      [-0.055, -0.02, 0.03, 0.056],
+      [0.055, -0.015, 0.025, 0.056],
+      [0, -0.03, -0.045, 0.052],
+    ];
+    for (const [bx, by, bz, br] of bOffsets) {
+      const bm = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(br, 10, 8)), berryMat);
+      bm.position.set(bx, by, bz);
+      foodMeshes.berry.add(bm);
+    }
+    const bLeaf = new THREE.Mesh(trackGeo(new THREE.ConeGeometry(0.065, 0.05, 5)), leafMat);
+    bLeaf.position.set(0, 0.09, 0);
+    bLeaf.rotation.x = Math.PI;
+    foodMeshes.berry.add(bLeaf);
+
+    // 3) Golden Forest Mushroom
+    const mushStemMat = trackMat(new THREE.MeshStandardMaterial({ color: 0xfef3c7, roughness: 0.78 }));
+    const mushCapMat = trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0xf59e0b,
+        emissive: 0x92400e,
+        emissiveIntensity: 0.22,
+        roughness: 0.48,
+      }),
+    );
+    const mStem = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.038, 0.052, 0.14, 10)), mushStemMat);
+    mStem.position.y = -0.02;
+    foodMeshes.mushroom.add(mStem);
+    const mCap = new THREE.Mesh(
+      trackGeo(new THREE.SphereGeometry(0.115, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.56)),
+      mushCapMat,
+    );
+    mCap.position.y = 0.03;
+    foodMeshes.mushroom.add(mCap);
+
+    // 4) Wild Honey Jar
+    const jarMat = trackMat(
+      new THREE.MeshPhysicalMaterial({ color: 0xfacc15, roughness: 0.14, clearcoat: 0.8, emissive: 0x854d0e, emissiveIntensity: 0.2 }),
+    );
+    const corkMat = trackMat(new THREE.MeshStandardMaterial({ color: 0xb47b48, roughness: 0.85 }));
+    const hJar = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.075, 0.088, 0.17, 12)), jarMat);
+    foodMeshes.honey.add(hJar);
+    const hNeck = new THREE.Mesh(trackGeo(new THREE.TorusGeometry(0.068, 0.016, 6, 12)), creamFurMat);
+    hNeck.rotation.x = Math.PI / 2;
+    hNeck.position.y = 0.085;
+    foodMeshes.honey.add(hNeck);
+    const hCork = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.052, 0.048, 0.045, 10)), corkMat);
+    hCork.position.y = 0.105;
+    foodMeshes.honey.add(hCork);
+
+    // 5) Beach Coconut
+    const cocoShellMat = trackMat(new THREE.MeshStandardMaterial({ color: 0x6b4226, roughness: 0.88 }));
+    const cocoWhiteMat = trackMat(new THREE.MeshStandardMaterial({ color: 0xfaf6ec, roughness: 0.6 }));
+    const cShell = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.115, 12, 10)), cocoShellMat);
+    cShell.scale.set(1.0, 1.08, 1.0);
+    foodMeshes.coconut.add(cShell);
+    const cTop = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.072, 0.072, 0.03, 12)), cocoWhiteMat);
+    cTop.position.y = 0.098;
+    foodMeshes.coconut.add(cTop);
+    const cStraw = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.011, 0.011, 0.13, 6)), leafMat);
+    cStraw.position.set(0.03, 0.14, 0.02);
+    cStraw.rotation.z = -0.35;
+    foodMeshes.coconut.add(cStraw);
+
+    // 6) Cactus Fruit
+    const cactusFruitMat = trackMat(
+      new THREE.MeshPhysicalMaterial({ color: 0xd946ef, roughness: 0.35, clearcoat: 0.35 }),
+    );
+    const cfBody = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.095, 10, 9)), cactusFruitMat);
+    cfBody.scale.set(0.92, 1.25, 0.92);
+    foodMeshes.cactus_fruit.add(cfBody);
+    const cfCrown = new THREE.Mesh(trackGeo(new THREE.ConeGeometry(0.055, 0.05, 6)), leafMat);
+    cfCrown.position.y = 0.11;
+    foodMeshes.cactus_fruit.add(cfCrown);
+
+    // 7) Wild Carrot
+    const carrotMat = trackMat(new THREE.MeshStandardMaterial({ color: 0xf97316, roughness: 0.62 }));
+    const caRoot = new THREE.Mesh(trackGeo(new THREE.ConeGeometry(0.056, 0.24, 9)), carrotMat);
+    caRoot.rotation.x = Math.PI * 0.72;
+    caRoot.position.set(0, 0.01, 0.04);
+    foodMeshes.carrot.add(caRoot);
+    for (let s = -1; s <= 1; s++) {
+      const frond = new THREE.Mesh(trackGeo(new THREE.ConeGeometry(0.022, 0.1, 5)), leafMat);
+      frond.position.set(s * 0.024, 0.08, -0.05);
+      frond.rotation.x = -0.65;
+      frond.rotation.z = -s * 0.35;
+      foodMeshes.carrot.add(frond);
+    }
+
+    // 8) Roasted Meat Haunch
+    const meatMat = trackMat(new THREE.MeshPhysicalMaterial({ color: 0xb45309, roughness: 0.44, clearcoat: 0.28 }));
+    const boneMat = trackMat(new THREE.MeshStandardMaterial({ color: 0xf8f1e1, roughness: 0.6 }));
+    const mHaunch = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.102, 12, 9)), meatMat);
+    mHaunch.scale.set(0.9, 0.92, 1.32);
+    mHaunch.position.set(0, 0.01, 0.04);
+    foodMeshes.meat.add(mHaunch);
+    const mBone = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.022, 0.024, 0.15, 8)), boneMat);
+    mBone.rotation.x = Math.PI * 0.5;
+    mBone.position.set(0, 0.0, -0.07);
+    foodMeshes.meat.add(mBone);
+    for (const side of [-1, 1] as const) {
+      const knob = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.026, 7, 7)), boneMat);
+      knob.position.set(side * 0.02, 0.0, -0.14);
+      foodMeshes.meat.add(knob);
+    }
+
+    // 9) Golden Wheat Sheaf
+    const wheatGoldMat = trackMat(new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.65 }));
+    for (let w = -1; w <= 1; w++) {
+      const stalk = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.012, 0.014, 0.22, 6)), wheatGoldMat);
+      stalk.position.set(w * 0.026, 0.02, 0);
+      stalk.rotation.z = -w * 0.15;
+      foodMeshes.wheat.add(stalk);
+    }
+
+    // 10) Warm Carrot Soup Bowl
+    const bowlMat = trackMat(new THREE.MeshStandardMaterial({ color: 0x78350f, roughness: 0.72 }));
+    const soupLiquidMat = trackMat(new THREE.MeshStandardMaterial({ color: 0xfb923c, emissive: 0x9a3412, emissiveIntensity: 0.2, roughness: 0.25 }));
+    const sBowl = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.11, 0.07, 0.09, 10)), bowlMat);
+    foodMeshes.carrot_soup.add(sBowl);
+    const sBroth = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.095, 0.095, 0.02, 10)), soupLiquidMat);
+    sBroth.position.y = 0.04;
+    foodMeshes.carrot_soup.add(sBroth);
+
+    // 11) Berry Jam Jar
+    const jamMat = trackMat(new THREE.MeshPhysicalMaterial({ color: 0xe11d48, roughness: 0.18, clearcoat: 0.75 }));
+    const bjJar = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.075, 0.082, 0.15, 10)), jamMat);
+    foodMeshes.berry_jam.add(bjJar);
+    const bjLid = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.078, 0.078, 0.032, 10)), corkMat);
+    bjLid.position.y = 0.085;
+    foodMeshes.berry_jam.add(bjLid);
+
+    // 12) Honey Wheat Bread Loaf
+    const breadMat = trackMat(new THREE.MeshStandardMaterial({ color: 0xd97706, roughness: 0.7 }));
+    const loaf = new THREE.Mesh(trackGeo(new THREE.CapsuleGeometry(0.068, 0.12, 4, 8)), breadMat);
+    loaf.rotation.z = Math.PI / 2;
+    foodMeshes.honey_wheat_bread.add(loaf);
+
+    // 13) Grilled Skewer
+    const skewerRod = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.009, 0.009, 0.28, 6)), stemMat);
+    skewerRod.rotation.x = Math.PI / 2;
+    foodMeshes.grilled_skewer.add(skewerRod);
+    for (let k = -1; k <= 1; k++) {
+      const piece = new THREE.Mesh(
+        trackGeo(new THREE.BoxGeometry(0.06, 0.055, 0.05)),
+        k === 0 ? carrotMat : meatMat,
+      );
+      piece.position.set(0, 0, k * 0.065);
+      foodMeshes.grilled_skewer.add(piece);
+    }
+
+    // 14) Royal Steak Plate
+    const plateMat = trackMat(new THREE.MeshStandardMaterial({ color: 0xf1f5f9, roughness: 0.35 }));
+    const rPlate = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.12, 0.095, 0.025, 12)), plateMat);
+    foodMeshes.royal_steak.add(rPlate);
+    const rSteak = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.13, 0.045, 0.095)), meatMat);
+    rSteak.position.y = 0.03;
+    foodMeshes.royal_steak.add(rSteak);
+  }
+
+  for (const id of Object.keys(foodMeshes) as FoodId[]) {
+    foodMeshes[id].visible = false;
+    foodSocket.add(foodMeshes[id]);
+  }
 
   const weaponMeshes: Record<WeaponId, THREE.Group> = {
     crystal_sword: new THREE.Group(),
@@ -1130,7 +1526,59 @@ export function createCatWarrior(textures: ProceduralTexturePack): CatWarriorRig
     tactical_dagger: new THREE.Group(),
     viper_dagger: new THREE.Group(),
     eclipse_dagger: new THREE.Group(),
+    // Martial Artist bare-handed wraps (right hand stays bare-fisted!)
+    cloth_wraps: new THREE.Group(),
+    iron_knuckles: new THREE.Group(),
+    dragon_fist_wraps: new THREE.Group(),
+    // Spellblade Rune Swords
+    arcane_rune_sword: new THREE.Group(),
+    astral_spellblade: new THREE.Group(),
+    sovereign_magic_sword: new THREE.Group(),
+    // Summoner Staves
+    soul_flame_staff: new THREE.Group(),
+    phantom_pact_staff: new THREE.Group(),
+    abyssal_sovereign_staff: new THREE.Group(),
+    flame_sword: new THREE.Group(),
   };
+
+  // Flame Sword (불검)
+  {
+    const g = weaponMeshes.flame_sword;
+    g.add(new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.028, 0.032, 0.17, 12)), leatherDarkMat));
+    const pommel = new THREE.Mesh(trackGeo(new THREE.OctahedronGeometry(0.045, 0)), goldMat);
+    pommel.position.y = -0.1;
+    g.add(pommel);
+    const guardCenter = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.12, 0.065, 0.07)), goldMat);
+    guardCenter.position.y = 0.092;
+    g.add(guardCenter);
+    const bladeShape = new THREE.Shape();
+    bladeShape.moveTo(-0.062, 0);
+    bladeShape.lineTo(0.062, 0);
+    bladeShape.lineTo(0.052, 0.48);
+    bladeShape.lineTo(0, 0.69);
+    bladeShape.lineTo(-0.052, 0.48);
+    bladeShape.closePath();
+    const bladeGeo = trackGeo(
+      new THREE.ExtrudeGeometry(bladeShape, {
+        depth: 0.024,
+        bevelEnabled: true,
+        bevelThickness: 0.016,
+        bevelSize: 0.014,
+        bevelSegments: 2,
+      }),
+    );
+    bladeGeo.center();
+    const flameBladeMat = new THREE.MeshStandardMaterial({
+      color: 0xff4500,
+      emissive: 0xff1a00,
+      emissiveIntensity: 1.8,
+      roughness: 0.2,
+      metalness: 0.3,
+    });
+    const blade = new THREE.Mesh(bladeGeo, flameBladeMat);
+    blade.position.y = 0.35;
+    g.add(blade);
+  }
 
   // (1) Default Crystal Short Sword
   {
@@ -1638,6 +2086,146 @@ export function createCatWarrior(textures: ProceduralTexturePack): CatWarriorRig
   buildDagger(weaponMeshes.viper_dagger, 2);
   buildDagger(weaponMeshes.eclipse_dagger, 3);
 
+  // Martial Artist bare-handed fist aura (no held club/blade — just bare hands!)
+  const fistFlameMat = trackMat(
+    new THREE.MeshBasicMaterial({
+      color: 0xfb923c,
+      transparent: true,
+      opacity: 0.48,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    }),
+  );
+  {
+    const aura = new THREE.Mesh(trackGeo(new THREE.TorusGeometry(0.092, 0.015, 8, 18)), fistFlameMat);
+    aura.rotation.x = Math.PI / 2;
+    aura.position.set(0, 0.02, -0.02);
+    weaponMeshes.dragon_fist_wraps.add(aura);
+  }
+
+  // Spellblade Glowing Cyan Rune Swords (3 Tiers — matching 마도사 sheet!)
+  const buildSpellbladeSword = (g: THREE.Group, tier: 1 | 2 | 3) => {
+    const grip = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.024, 0.027, 0.18, 12)), leatherDarkMat);
+    g.add(grip);
+
+    const pommel = new THREE.Mesh(trackGeo(new THREE.OctahedronGeometry(0.044, 0)), swordGlowMat);
+    pommel.scale.set(0.85, 1.35, 0.85);
+    pommel.position.y = -0.115;
+    g.add(pommel);
+
+    const guardMat = tier === 3 ? goldMat : paladinPlateMat;
+    const guardCenter = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.11, 0.056, 0.062)), guardMat);
+    guardCenter.position.y = 0.095;
+    g.add(guardCenter);
+
+    for (const side of [-1, 1] as const) {
+      const wing = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.095, 0.036, 0.044)), steelMat);
+      wing.position.set(side * 0.088, 0.108, 0);
+      wing.rotation.z = side * 0.36;
+      g.add(wing);
+    }
+
+    const guardJewel = new THREE.Mesh(trackGeo(new THREE.OctahedronGeometry(0.034, 0)), swordGlowMat);
+    guardJewel.position.set(0, 0.096, 0.036);
+    g.add(guardJewel);
+
+    const bLen = tier === 1 ? 0.64 : tier === 2 ? 0.74 : 0.84;
+    const bladeShape = new THREE.Shape();
+    bladeShape.moveTo(-0.056, 0);
+    bladeShape.lineTo(0.056, 0);
+    bladeShape.lineTo(0.052, bLen * 0.75);
+    bladeShape.lineTo(0, bLen);
+    bladeShape.lineTo(-0.052, bLen * 0.75);
+    bladeShape.closePath();
+    const bGeo = trackGeo(
+      new THREE.ExtrudeGeometry(bladeShape, {
+        depth: 0.022,
+        bevelEnabled: true,
+        bevelThickness: 0.015,
+        bevelSize: 0.012,
+        bevelSegments: 2,
+      }),
+    );
+    bGeo.translate(0, 0, -0.011);
+    const blade = new THREE.Mesh(bGeo, swordGlowMat);
+    blade.position.y = 0.115;
+    g.add(blade);
+
+    const runeCore = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.024, bLen * 0.74, 0.052)), swordCoreMat);
+    runeCore.position.y = 0.13 + bLen * 0.38;
+    g.add(runeCore);
+  };
+  buildSpellbladeSword(weaponMeshes.arcane_rune_sword, 1);
+  buildSpellbladeSword(weaponMeshes.astral_spellblade, 2);
+  buildSpellbladeSword(weaponMeshes.sovereign_magic_sword, 3);
+
+  // Summoner Gnarled Wooden Staves with Purple Spirit Flame (3 Tiers — matching 소환사 sheet!)
+  const soulFlameMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0xc084fc,
+      emissive: 0xa855f7,
+      emissiveIntensity: 1.45,
+      roughness: 0.15,
+      metalness: 0.18,
+    }),
+  );
+  const soulFlameCoreMat = trackMat(new THREE.MeshBasicMaterial({ color: 0xf5d0fe }));
+  const buildSummonerStaff = (g: THREE.Group, tier: 1 | 2 | 3) => {
+    const shaftCurve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(0, -0.22, 0),
+      new THREE.Vector3(0.012, 0.2, 0.01),
+      new THREE.Vector3(-0.015, 0.58, -0.008),
+      new THREE.Vector3(0.005, 0.84, 0.01),
+    ]);
+    const staffWood = new THREE.Mesh(
+      trackGeo(new THREE.TubeGeometry(shaftCurve, 16, 0.024 + tier * 0.002, 8, false)),
+      tier === 3 ? darkIronMat : toolHandleMat,
+    );
+    g.add(staffWood);
+
+    // Gnarled branch cradle prongs
+    for (const side of [-1, 1] as const) {
+      const prong = new THREE.Mesh(
+        trackGeo(new THREE.ConeGeometry(0.018, 0.18, 7)),
+        tier === 3 ? goldMat : toolHandleMat,
+      );
+      prong.position.set(side * 0.048, 0.86, 0.01);
+      prong.rotation.z = -side * 0.48;
+      g.add(prong);
+    }
+
+    const flameOuter = new THREE.Mesh(
+      trackGeo(new THREE.ConeGeometry(0.075 + tier * 0.01, 0.22 + tier * 0.025, 10)),
+      soulFlameMat,
+    );
+    flameOuter.position.set(0, 0.95, 0.01);
+    g.add(flameOuter);
+
+    const flameBase = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.07 + tier * 0.008, 12, 10)), soulFlameMat);
+    flameBase.position.set(0, 0.89, 0.01);
+    g.add(flameBase);
+
+    const flameCore = new THREE.Mesh(trackGeo(new THREE.ConeGeometry(0.038, 0.14, 8)), soulFlameCoreMat);
+    flameCore.position.set(0, 0.93, 0.01);
+    g.add(flameCore);
+
+    if (tier >= 2) {
+      const ring = new THREE.Mesh(trackGeo(new THREE.TorusGeometry(0.095, 0.011, 8, 18)), amethystGemMat);
+      ring.position.set(0, 0.91, 0.01);
+      ring.rotation.x = Math.PI * 0.35;
+      g.add(ring);
+    }
+    if (tier === 3) {
+      const ring2 = new THREE.Mesh(trackGeo(new THREE.TorusGeometry(0.135, 0.01, 8, 20)), goldMat);
+      ring2.position.set(0, 0.91, 0.01);
+      ring2.rotation.y = Math.PI * 0.5;
+      g.add(ring2);
+    }
+  };
+  buildSummonerStaff(weaponMeshes.soul_flame_staff, 1);
+  buildSummonerStaff(weaponMeshes.phantom_pact_staff, 2);
+  buildSummonerStaff(weaponMeshes.abyssal_sovereign_staff, 3);
+
   (Object.keys(weaponMeshes) as WeaponId[]).forEach((id) => {
     weaponMeshes[id].visible = id === 'crystal_sword';
     weaponSocket.add(weaponMeshes[id]);
@@ -1732,6 +2320,18 @@ export function createCatWarrior(textures: ProceduralTexturePack): CatWarriorRig
     stealth_cargo: [],
     nightshade_gear: [],
     eclipse_shroud: [],
+    // Martial Artist Armors
+    martial_gi: [],
+    crimson_dragon_gi: [],
+    celestial_brawler_gi: [],
+    // Spellblade Armors
+    spellblade_cloak: [],
+    astral_knight_plate: [],
+    arcane_sovereign_mail: [],
+    // Summoner Armors
+    summoner_cloak: [],
+    soul_binder_robe: [],
+    abyssal_necrolord_vestment: [],
   };
 
   const registerArmorPart = (id: ArmorId, parent: THREE.Object3D): THREE.Group => {
@@ -2177,10 +2777,438 @@ export function createCatWarrior(textures: ProceduralTexturePack): CatWarriorRig
     }
   }
 
+  // Martial Artist: White karate gi with red V-lapels, red cuffs, black belt & front hanging knot ends
+  {
+    const giWhiteMat = trackMat(new THREE.MeshStandardMaterial({ color: 0xf4f1ea, roughness: 0.85 }));
+    const giRedTrimMat = trackMat(new THREE.MeshStandardMaterial({ color: 0xd63628, roughness: 0.72 }));
+    const giBlackBeltMat = trackMat(new THREE.MeshStandardMaterial({ color: 0x202226, roughness: 0.74 }));
+    for (const id of ['martial_gi', 'crimson_dragon_gi', 'celestial_brawler_gi'] as const) {
+      const g = registerArmorPart(id, torso);
+      const giChest = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.282, 0.312, 0.54, 24)), giWhiteMat);
+      giChest.scale.set(1.07, 1.0, 0.95);
+      g.add(giChest);
+
+      const collarMat = id === 'celestial_brawler_gi' ? goldMat : giRedTrimMat;
+      for (const s of [-1, 1] as const) {
+        const lapel = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.056, 0.34, 0.045)), collarMat);
+        lapel.position.set(s * 0.075, 0.085, 0.256);
+        lapel.rotation.z = -s * 0.45;
+        g.add(lapel);
+      }
+
+      const skirtHem = new THREE.Mesh(trackGeo(new THREE.TorusGeometry(0.3, 0.025, 8, 22)), giWhiteMat);
+      skirtHem.rotation.x = Math.PI / 2;
+      skirtHem.scale.set(1.06, 0.94, 1.0);
+      skirtHem.position.y = -0.27;
+      g.add(skirtHem);
+
+      const blackBelt = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.296, 0.302, 0.072, 22)), giBlackBeltMat);
+      blackBelt.scale.set(1.07, 1.0, 0.95);
+      blackBelt.position.y = -0.17;
+      g.add(blackBelt);
+
+      const beltKnot = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.046, 10, 8)), giBlackBeltMat);
+      beltKnot.position.set(0, -0.17, 0.285);
+      g.add(beltKnot);
+
+      for (const s of [-1, 1] as const) {
+        const beltTail = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.048, 0.2, 0.024)), giBlackBeltMat);
+        beltTail.position.set(s * 0.042, -0.28, 0.282);
+        beltTail.rotation.set(-0.18, 0, s * 0.22);
+        g.add(beltTail);
+
+        const foreParent = s === -1 ? lForearm : rForearm;
+        const sleeveTrim = registerArmorPart(id, foreParent);
+        const sRing = new THREE.Mesh(trackGeo(new THREE.TorusGeometry(0.094, 0.022, 8, 16)), collarMat);
+        sRing.rotation.x = Math.PI / 2;
+        sRing.position.y = -0.095;
+        sleeveTrim.add(sRing);
+      }
+
+      if (id === 'celestial_brawler_gi') {
+        const cGroup = registerArmorPart(id, capePivot);
+        cGroup.add(new THREE.Mesh(buildCapeGeometry(0.42, 0.64, 0.64), crimsonCapeMat));
+      }
+    }
+  }
+
+  // Spellblade: High-craft royal navy gold-embroidered capelet, sculpted V-breastplate, silver buckle belt, gold-edged tabard, curved hip tassets & poleyn greaves (matching 마도사 sheet)
+  {
+    const spellNavyMat = trackMat(
+      new THREE.MeshPhysicalMaterial({
+        color: 0x24345c,
+        roughness: 0.68,
+        sheen: 0.45,
+        sheenColor: new THREE.Color(0x60a5fa),
+        side: THREE.DoubleSide,
+      }),
+    );
+    const spellNavyDarkMat = trackMat(
+      new THREE.MeshStandardMaterial({ color: 0x192542, roughness: 0.74, metalness: 0.08 }),
+    );
+    const spellSilverMat = trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0xd4dde9,
+        roughness: 0.22,
+        metalness: 0.86,
+      }),
+    );
+    const spellBeltMat = trackMat(new THREE.MeshStandardMaterial({ color: 0x5c3e2c, roughness: 0.55 }));
+    const spellTrimGoldMat = trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0xebc25d,
+        roughness: 0.26,
+        metalness: 0.82,
+      }),
+    );
+    const spellGemMat = trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0x38bdf8,
+        emissive: 0x0ea5e9,
+        emissiveIntensity: 0.9,
+        roughness: 0.15,
+        metalness: 0.3,
+      }),
+    );
+
+    const buildFiligreeCrest = (mat: THREE.Material): THREE.Group => {
+      const crest = new THREE.Group();
+      const centerDiamond = new THREE.Mesh(trackGeo(new THREE.OctahedronGeometry(0.026, 0)), mat);
+      centerDiamond.scale.set(1.0, 1.35, 0.35);
+      crest.add(centerDiamond);
+      const innerDiamond = new THREE.Mesh(trackGeo(new THREE.TorusGeometry(0.042, 0.006, 6, 4)), mat);
+      innerDiamond.scale.set(1.15, 0.85, 0.6);
+      crest.add(innerDiamond);
+      for (const s of [-1, 1] as const) {
+        const wing = new THREE.Mesh(trackGeo(new THREE.TorusGeometry(0.045, 0.006, 6, 12, Math.PI * 1.1)), mat);
+        wing.position.set(s * 0.056, -0.008, 0);
+        wing.rotation.z = s * 0.45;
+        crest.add(wing);
+      }
+      return crest;
+    };
+
+    for (const id of ['spellblade_cloak', 'astral_knight_plate', 'arcane_sovereign_mail'] as const) {
+      const tier = id === 'spellblade_cloak' ? 1 : id === 'astral_knight_plate' ? 2 : 3;
+      const g = registerArmorPart(id, torso);
+
+      // Tailored deep-navy surcoat enclosing torso cleanly
+      const navySurcoat = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.285, 0.304, 0.53, 24)), spellNavyMat);
+      navySurcoat.scale.set(1.08, 1.0, 0.96);
+      navySurcoat.position.y = 0.015;
+      g.add(navySurcoat);
+
+      // Sculpted V-shaped silver chestplate over upper chest
+      const chestPlate = new THREE.Mesh(
+        trackGeo(new THREE.CylinderGeometry(0.295, 0.22, 0.25, 22, 1, false, -Math.PI * 0.42, Math.PI * 0.84)),
+        spellSilverMat,
+      );
+      chestPlate.scale.set(1.08, 1.0, 0.99);
+      chestPlate.position.set(0, 0.085, 0.018);
+      g.add(chestPlate);
+
+      // Raised silver central sternum keel ridge & bevel
+      const keel = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.024, 0.21, 0.035)), spellSilverMat);
+      keel.position.set(0, 0.08, 0.288);
+      g.add(keel);
+
+      // Gold V-collar & lower breastplate edge piping
+      for (const s of [-1, 1] as const) {
+        const chestTrim = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.018, 0.22, 0.03)), spellTrimGoldMat);
+        chestTrim.position.set(s * 0.095, 0.08, 0.285);
+        chestTrim.rotation.z = -s * 0.46;
+        g.add(chestTrim);
+
+        // Vertical navy tunic gold seam lines on lower ribs
+        const ribPiping = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.014, 0.2, 0.025)), spellTrimGoldMat);
+        ribPiping.position.set(s * 0.115, -0.085, 0.282);
+        g.add(ribPiping);
+      }
+
+      if (tier >= 2) {
+        const chestGem = new THREE.Mesh(trackGeo(new THREE.OctahedronGeometry(0.032, 0)), spellGemMat);
+        chestGem.scale.set(0.88, 1.25, 0.45);
+        chestGem.position.set(0, 0.085, 0.305);
+        g.add(chestGem);
+      }
+
+      // Standing navy mock collar + gold rim
+      const mockCollar = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.215, 0.238, 0.095, 22)), spellNavyDarkMat);
+      mockCollar.position.set(0, 0.295, 0.0);
+      g.add(mockCollar);
+
+      const collarRing = new THREE.Mesh(trackGeo(new THREE.TorusGeometry(0.218, 0.016, 8, 24)), spellTrimGoldMat);
+      collarRing.rotation.x = Math.PI / 2;
+      collarRing.position.set(0, 0.336, 0.0);
+      g.add(collarRing);
+
+      // Layered shoulder capelet with sculpted drape, diagonal lapel & thick gold hem
+      const capelet = new THREE.Mesh(
+        trackGeo(new THREE.CylinderGeometry(0.238, 0.42, 0.22, 28, 1, true)),
+        spellNavyMat,
+      );
+      capelet.scale.set(1.06, 1.0, 0.96);
+      capelet.position.set(0, 0.205, -0.015);
+      g.add(capelet);
+
+      const capeletHem = new THREE.Mesh(trackGeo(new THREE.TorusGeometry(0.415, 0.018, 8, 30)), spellTrimGoldMat);
+      capeletHem.scale.set(1.05, 0.95, 1.0);
+      capeletHem.rotation.x = Math.PI / 2;
+      capeletHem.position.set(0, 0.098, -0.015);
+      g.add(capeletHem);
+
+      // Diagonal front cloak fold strap + circular gold medallion clasp with inset arcane gem
+      const foldLapel = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.26, 0.042, 0.03)), spellNavyDarkMat);
+      foldLapel.position.set(0.01, 0.23, 0.265);
+      foldLapel.rotation.z = 0.22;
+      g.add(foldLapel);
+
+      const claspRing = new THREE.Mesh(trackGeo(new THREE.TorusGeometry(0.038, 0.012, 8, 18)), spellTrimGoldMat);
+      claspRing.position.set(0.115, 0.235, 0.285);
+      claspRing.rotation.y = 0.26;
+      g.add(claspRing);
+
+      const claspDisc = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.032, 0.032, 0.02, 16)), spellTrimGoldMat);
+      claspDisc.rotation.x = Math.PI / 2;
+      claspDisc.rotation.z = -0.26;
+      claspDisc.position.set(0.115, 0.235, 0.28);
+      g.add(claspDisc);
+
+      const claspGem = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.018, 10, 10)), spellGemMat);
+      claspGem.scale.set(1.0, 1.0, 0.55);
+      claspGem.position.set(0.117, 0.235, 0.292);
+      g.add(claspGem);
+
+      // Gold arcane embroidery crests sitting flush on both capelet shoulders
+      for (const s of [-1, 1] as const) {
+        const shoulderEmbroidery = buildFiligreeCrest(spellTrimGoldMat);
+        shoulderEmbroidery.rotation.order = 'YXZ';
+        shoulderEmbroidery.position.set(s * 0.376, 0.18, -0.015);
+        shoulderEmbroidery.rotation.set(-0.68, s * Math.PI * 0.5, 0);
+        g.add(shoulderEmbroidery);
+      }
+
+      // Brown leather belt + 4-bar rectangular silver buckle
+      const brownBelt = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.298, 0.304, 0.068, 24)), spellBeltMat);
+      brownBelt.scale.set(1.08, 1.0, 0.96);
+      brownBelt.position.y = -0.175;
+      g.add(brownBelt);
+
+      const sbGroup = new THREE.Group();
+      sbGroup.position.set(0, -0.175, 0.298);
+      const sbTop = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.092, 0.016, 0.026)), spellSilverMat);
+      sbTop.position.y = 0.032;
+      const sbBot = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.092, 0.016, 0.026)), spellSilverMat);
+      sbBot.position.y = -0.032;
+      const sbL = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.016, 0.078, 0.026)), spellSilverMat);
+      sbL.position.x = -0.038;
+      const sbR = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.016, 0.078, 0.026)), spellSilverMat);
+      sbR.position.x = 0.038;
+      const sbPin = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.04, 0.01, 0.02)), spellSilverMat);
+      sbPin.position.x = 0.012;
+      sbGroup.add(sbTop, sbBot, sbL, sbR, sbPin);
+      g.add(sbGroup);
+
+      // Pointed navy front tabard fully bordered in gold
+      const apron = new THREE.Mesh(trackGeo(new THREE.ConeGeometry(0.142, 0.26, 4)), spellNavyMat);
+      apron.scale.set(1.08, 1.0, 0.34);
+      apron.rotation.y = Math.PI * 0.25;
+      apron.rotation.x = Math.PI;
+      apron.position.set(0, -0.34, 0.27);
+      g.add(apron);
+
+      const apronTopBar = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.17, 0.018, 0.04)), spellTrimGoldMat);
+      apronTopBar.position.set(0, -0.22, 0.275);
+      g.add(apronTopBar);
+
+      for (const s of [-1, 1] as const) {
+        const apronEdge = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.018, 0.21, 0.032)), spellTrimGoldMat);
+        apronEdge.position.set(s * 0.056, -0.345, 0.282);
+        apronEdge.rotation.z = s * 0.44;
+        g.add(apronEdge);
+
+        // Curved sculpted silver hip tasset plates with gold edge trim
+        const tassetGroup = new THREE.Group();
+        tassetGroup.position.set(s * 0.235, -0.31, 0.04);
+        tassetGroup.rotation.y = s * 0.28;
+        const hipPlate = new THREE.Mesh(
+          trackGeo(new THREE.SphereGeometry(0.165, 16, 12, 0, Math.PI * 0.85, Math.PI * 0.12, Math.PI * 0.72)),
+          spellSilverMat,
+        );
+        hipPlate.scale.set(0.75, 1.08, 1.05);
+        hipPlate.rotation.y = s > 0 ? -Math.PI * 0.42 : Math.PI * 0.58;
+        tassetGroup.add(hipPlate);
+        const hipTrim = new THREE.Mesh(trackGeo(new THREE.TorusGeometry(0.138, 0.012, 6, 16, Math.PI * 0.85)), spellTrimGoldMat);
+        hipTrim.rotation.y = Math.PI * 0.5;
+        hipTrim.rotation.x = Math.PI * 0.1;
+        hipTrim.position.set(s * 0.032, -0.04, 0);
+        tassetGroup.add(hipTrim);
+        g.add(tassetGroup);
+
+        // Arm sleeves, pauldrons & articulated silver vambraces
+        const armParent = s === -1 ? leftArm : rightArm;
+        const pGroup = registerArmorPart(id, armParent);
+        const pauldron = new THREE.Mesh(
+          trackGeo(new THREE.SphereGeometry(0.146, 16, 12, 0, Math.PI * 2, 0, Math.PI * 0.58)),
+          spellSilverMat,
+        );
+        pauldron.position.set(s * 0.02, 0.038, 0);
+        pauldron.rotation.z = -s * 0.24;
+        pGroup.add(pauldron);
+        const pRim = new THREE.Mesh(trackGeo(new THREE.TorusGeometry(0.142, 0.011, 6, 18)), spellTrimGoldMat);
+        pRim.rotation.x = Math.PI / 2;
+        pRim.rotation.y = -s * 0.24;
+        pRim.position.set(s * 0.02, 0.026, 0);
+        pGroup.add(pRim);
+
+        const foreParent = s === -1 ? lForearm : rForearm;
+        const vGroup = registerArmorPart(id, foreParent);
+        const vambrace = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.102, 0.094, 0.135, 16)), spellSilverMat);
+        vambrace.position.y = -0.065;
+        vGroup.add(vambrace);
+        for (const ry of [-0.005, -0.125]) {
+          const cuffRing = new THREE.Mesh(trackGeo(new THREE.TorusGeometry(0.096, 0.013, 8, 16)), spellSilverMat);
+          cuffRing.rotation.x = Math.PI / 2;
+          cuffRing.position.y = ry;
+          vGroup.add(cuffRing);
+        }
+        if (tier >= 2) {
+          const vGoldBand = new THREE.Mesh(trackGeo(new THREE.TorusGeometry(0.1, 0.008, 6, 16)), spellTrimGoldMat);
+          vGoldBand.rotation.x = Math.PI / 2;
+          vGoldBand.position.y = -0.065;
+          vGroup.add(vGoldBand);
+        }
+
+        // Sculpted silver shin greaves, pointed knee-guard (poleyn) & white cat paw caps
+        const kneeParent = s === -1 ? leftLegRig.knee : rightLegRig.knee;
+        const gGroup = registerArmorPart(id, kneeParent);
+        const shin = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.128, 0.118, 0.175, 16)), spellSilverMat);
+        shin.position.set(0, -0.088, 0.01);
+        gGroup.add(shin);
+
+        const kneeCap = new THREE.Mesh(
+          trackGeo(new THREE.SphereGeometry(0.082, 12, 10, 0, Math.PI, 0, Math.PI)),
+          spellSilverMat,
+        );
+        kneeCap.scale.set(1.12, 1.25, 0.72);
+        kneeCap.position.set(0, 0.008, 0.095);
+        gGroup.add(kneeCap);
+
+        const kneeCrest = new THREE.Mesh(trackGeo(new THREE.ConeGeometry(0.038, 0.075, 4)), spellSilverMat);
+        kneeCrest.scale.set(1.0, 1.0, 0.45);
+        kneeCrest.position.set(0, 0.052, 0.118);
+        gGroup.add(kneeCrest);
+
+        const ankleRim = new THREE.Mesh(trackGeo(new THREE.TorusGeometry(0.118, 0.014, 8, 18)), spellSilverMat);
+        ankleRim.rotation.x = Math.PI / 2;
+        ankleRim.position.set(0, -0.165, 0.01);
+        gGroup.add(ankleRim);
+
+        // White cat paws peeking below the silver greaves (matching 마도사 sheet)
+        const whitePaw = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.114, 16, 12)), furMat);
+        whitePaw.scale.set(1.04, 0.62, 1.44);
+        whitePaw.position.set(0, -0.194, 0.062);
+        gGroup.add(whitePaw);
+      }
+
+      // Asymmetric flowing royal back cape with thick gold edge trim & embroidered rune motif
+      const cGroup = registerArmorPart(id, capePivot);
+      const capeLen = tier === 3 ? 0.8 : 0.66;
+      const capeGeo = buildCapeGeometry(0.46, 0.78, capeLen);
+      cGroup.add(new THREE.Mesh(capeGeo, spellNavyMat));
+
+      const backHemTrim = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.78, 0.028, 0.022)), spellTrimGoldMat);
+      backHemTrim.position.set(0, -capeLen + 0.012, -Math.pow(1, 1.35) * 0.24 - 0.012);
+      cGroup.add(backHemTrim);
+
+      const backEmbroidery = buildFiligreeCrest(spellTrimGoldMat);
+      backEmbroidery.scale.setScalar(1.35);
+      backEmbroidery.position.set(0.14, -capeLen * 0.78, -Math.pow(0.78, 1.35) * 0.24 - 0.015);
+      backEmbroidery.rotation.y = Math.PI;
+      cGroup.add(backEmbroidery);
+    }
+  }
+
+  // Summoner: Dark charcoal-plum tattered robe, ivory skull collar clasp, skull belt + twin bone charms (matching 소환사 sheet)
+  {
+    const plumRobeMat = trackMat(
+      new THREE.MeshPhysicalMaterial({ color: 0x4b404e, roughness: 0.85, sheen: 0.28, sheenColor: new THREE.Color(0x7c6f82), side: THREE.DoubleSide }),
+    );
+    const skullBoneMat = trackMat(new THREE.MeshStandardMaterial({ color: 0xebe0cc, roughness: 0.45 }));
+    const eyeSocketMat = trackMat(new THREE.MeshStandardMaterial({ color: 0x261f28, roughness: 0.8 }));
+    const buildSkullCharm = (scale: number): THREE.Group => {
+      const sk = new THREE.Group();
+      const cranium = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.048 * scale, 12, 10)), skullBoneMat);
+      cranium.scale.set(1.05, 0.96, 0.85);
+      sk.add(cranium);
+      const jaw = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.052 * scale, 0.032 * scale, 0.04 * scale)), skullBoneMat);
+      jaw.position.set(0, -0.036 * scale, 0.012 * scale);
+      sk.add(jaw);
+      for (const s of [-1, 1] as const) {
+        const eye = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.012 * scale, 6, 6)), eyeSocketMat);
+        eye.position.set(s * 0.018 * scale, 0.002, 0.038 * scale);
+        sk.add(eye);
+      }
+      return sk;
+    };
+
+    for (const id of ['summoner_cloak', 'soul_binder_robe', 'abyssal_necrolord_vestment'] as const) {
+      const g = registerArmorPart(id, torso);
+      const robeBody = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.28, 0.34, 0.56, 22)), plumRobeMat);
+      robeBody.scale.set(1.07, 1.0, 0.95);
+      g.add(robeBody);
+
+      const collarMantle = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.24, 0.36, 0.16, 20, 1, true)), plumRobeMat);
+      collarMantle.position.set(0, 0.22, -0.01);
+      g.add(collarMantle);
+
+      const collarSkull = buildSkullCharm(0.92);
+      collarSkull.position.set(0, 0.18, 0.295);
+      g.add(collarSkull);
+
+      const ropeBelt = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.305, 0.31, 0.056, 20)), plumRobeMat);
+      ropeBelt.scale.set(1.06, 1.0, 0.94);
+      ropeBelt.position.y = -0.14;
+      g.add(ropeBelt);
+
+      const beltSkull = buildSkullCharm(0.75);
+      beltSkull.position.set(0, -0.14, 0.305);
+      g.add(beltSkull);
+
+      // Twin bone charms hanging on waist belt sides
+      for (const s of [-1, 1] as const) {
+        const boneShaft = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.014, 0.014, 0.13, 8)), skullBoneMat);
+        boneShaft.position.set(s * 0.145, -0.2, 0.27);
+        boneShaft.rotation.z = s * 0.12;
+        g.add(boneShaft);
+        for (const endY of [-0.14, -0.26]) {
+          const knob = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.022, 8, 8)), skullBoneMat);
+          knob.position.set(s * 0.145, endY, 0.27);
+          g.add(knob);
+        }
+      }
+
+      // Jagged tattered skirt points along hem
+      for (let t = 0; t < 8; t++) {
+        const a = (t / 8) * Math.PI * 2;
+        const point = new THREE.Mesh(trackGeo(new THREE.ConeGeometry(0.075, 0.16, 4)), plumRobeMat);
+        point.rotation.x = Math.PI;
+        point.position.set(Math.sin(a) * 0.31, -0.34, Math.cos(a) * 0.28);
+        g.add(point);
+      }
+
+      const abyssalCapeMat = trackMat(
+        new THREE.MeshPhysicalMaterial({ color: 0x322144, roughness: 0.72, sheen: 0.52, sheenColor: new THREE.Color(0xa855f7), side: THREE.DoubleSide }),
+      );
+      const cGroup = registerArmorPart(id, capePivot);
+      cGroup.add(new THREE.Mesh(buildCapeGeometry(0.48, 0.78, 0.76), id === 'abyssal_necrolord_vestment' ? abyssalCapeMat : plumRobeMat));
+    }
+  }
+
   bodyGroup.traverse((child) => {
     if ((child as THREE.Mesh).isMesh) {
-      child.castShadow = true;
-      child.receiveShadow = true;
+      child.castShadow = !isRemote;
+      child.receiveShadow = !isRemote;
     }
   });
   contactShadow.castShadow = false;
@@ -2191,6 +3219,7 @@ export function createCatWarrior(textures: ProceduralTexturePack): CatWarriorRig
   let currentClass: PlayerClassId = 'warrior';
   let currentWeapon: WeaponId = 'crystal_sword';
   let currentArmor: ArmorId = 'pioneer_denim';
+  let currentHeldFood: FoodId | null = null;
   let walkPhase = 0;
   let blinkCooldown = 2.6;
   let blinkProgress = 0;
@@ -2199,16 +3228,25 @@ export function createCatWarrior(textures: ProceduralTexturePack): CatWarriorRig
   const whiteTipMat = trackMat(
     new THREE.MeshPhysicalMaterial({ color: 0xf8f8fa, roughness: 0.85, sheen: 0.3 }),
   );
+  const martialGreyStripeMat = trackMat(
+    new THREE.MeshStandardMaterial({ color: 0x5c626a, roughness: 0.88 }),
+  );
 
   const setClass = (classId: PlayerClassId) => {
     currentClass = classId;
     shieldGroup.visible = classId === 'warrior';
-    tabbyStripesGroup.visible = classId === 'warrior' || classId === 'archer';
+    tabbyStripesGroup.visible = classId === 'warrior' || classId === 'archer' || classId === 'martial_artist';
+    cheekTuftsGroup.visible = classId !== 'summoner' && classId !== 'spellblade';
     calicoPatchesGroup.visible = classId === 'healer';
     healerHaloGroup.visible = classId === 'healer';
     mageHatGroup.visible = classId === 'mage';
     rogueGogglesGroup.visible = classId === 'rogue';
     archerQuiverGroup.visible = classId === 'archer';
+    martialHeadbandGroup.visible = classId === 'martial_artist';
+    spellbladeCrownGroup.visible = classId === 'spellblade';
+    summonerHoodGroup.visible = classId === 'summoner';
+    lKnuckleWrap.visible = classId === 'martial_artist';
+    rKnuckleWrap.visible = classId === 'martial_artist';
 
     if (classId === 'warrior') {
       furMat.map = textures.tabbyFur;
@@ -2270,6 +3308,42 @@ export function createCatWarrior(textures: ProceduralTexturePack): CatWarriorRig
         m.material = furMat;
       });
       if (tailTipMesh) tailTipMesh.material = whiteTipMat;
+    } else if (classId === 'martial_artist') {
+      furMat.map = textures.tabbyFur;
+      furMat.color.setHex(0xa3a8ae);
+      furMat.sheenColor.setHex(0xe5e7eb);
+      darkStripeMat.color.setHex(0x555b62);
+      creamFurMat.color.setHex(0xe5e7eb);
+      whiskerMat.color.setHex(0xf3f4f6);
+      noseMat.color.setHex(0xf497a4);
+      tailSegMeshes.forEach((m, idx) => {
+        m.material = idx % 2 === 0 ? furMat : martialGreyStripeMat;
+      });
+      if (tailTipMesh) tailTipMesh.material = martialGreyStripeMat;
+    } else if (classId === 'spellblade') {
+      furMat.map = null;
+      furMat.color.setHex(0xf1f3f6);
+      furMat.sheenColor.setHex(0xffffff);
+      darkStripeMat.color.setHex(0x9ca3af);
+      creamFurMat.color.setHex(0xf8fafc);
+      whiskerMat.color.setHex(0xffffff);
+      noseMat.color.setHex(0xf497a4);
+      tailSegMeshes.forEach((m, idx) => {
+        m.material = idx < 4 ? darkStripeMat : furMat;
+      });
+      if (tailTipMesh) tailTipMesh.material = darkStripeMat;
+    } else if (classId === 'summoner') {
+      furMat.map = null;
+      furMat.color.setHex(0x3b4d66);
+      furMat.sheenColor.setHex(0x647a99);
+      darkStripeMat.color.setHex(0x2b394d);
+      creamFurMat.color.setHex(0x475c78);
+      whiskerMat.color.setHex(0x768ba8);
+      noseMat.color.setHex(0x283244);
+      tailSegMeshes.forEach((m) => {
+        m.material = furMat;
+      });
+      if (tailTipMesh) tailTipMesh.material = darkStripeMat;
     }
     furMat.needsUpdate = true;
   };
@@ -2437,6 +3511,33 @@ export function createCatWarrior(textures: ProceduralTexturePack): CatWarriorRig
       leatherDarkMat.color.setHex(0x120d20);
       bootMat.color.setHex(0x1c1530);
       bootMat.metalness = 0.44;
+    } else if (armorId === 'martial_gi' || armorId === 'crimson_dragon_gi' || armorId === 'celestial_brawler_gi') {
+      denimMat.color.setHex(armorId === 'crimson_dragon_gi' ? 0xf5e8e4 : 0xf4f1ea);
+      denimMat.roughness = 0.84;
+      denimMat.metalness = 0.02;
+      denimTrimMat.color.setHex(armorId === 'celestial_brawler_gi' ? 0xfbbf24 : 0xd63628);
+      quiltedMat.color.setHex(0xf4f1ea);
+      leatherDarkMat.color.setHex(0xf4f1ea);
+      bootMat.color.setHex(0x9ca3af);
+      bootMat.metalness = 0.04;
+    } else if (armorId === 'spellblade_cloak' || armorId === 'astral_knight_plate' || armorId === 'arcane_sovereign_mail') {
+      denimMat.color.setHex(0x24345a);
+      denimMat.roughness = 0.48;
+      denimMat.metalness = 0.42;
+      denimTrimMat.color.setHex(0xdfb44d);
+      quiltedMat.color.setHex(0x1c2847);
+      leatherDarkMat.color.setHex(0x1c2847);
+      bootMat.color.setHex(0x9ba9bc);
+      bootMat.metalness = 0.72;
+    } else if (armorId === 'summoner_cloak' || armorId === 'soul_binder_robe' || armorId === 'abyssal_necrolord_vestment') {
+      denimMat.color.setHex(armorId === 'abyssal_necrolord_vestment' ? 0x3b2452 : 0x4b404e);
+      denimMat.roughness = 0.85;
+      denimMat.metalness = 0.06;
+      denimTrimMat.color.setHex(0x3a303d);
+      quiltedMat.color.setHex(0x3f3442);
+      leatherDarkMat.color.setHex(0x3b4d66);
+      bootMat.color.setHex(0x35455c);
+      bootMat.metalness = 0.08;
     }
   };
 
@@ -2445,6 +3546,11 @@ export function createCatWarrior(textures: ProceduralTexturePack): CatWarriorRig
     (Object.keys(weaponMeshes) as WeaponId[]).forEach((id) => {
       weaponMeshes[id].visible = id === weaponId;
     });
+    const isKnuckles =
+      weaponId === 'cloth_wraps' || weaponId === 'iron_knuckles' || weaponId === 'dragon_fist_wraps';
+    lKnuckleWrap.visible = isKnuckles || currentClass === 'martial_artist';
+    rKnuckleWrap.visible = isKnuckles || currentClass === 'martial_artist';
+
     const isGlowing =
       weaponId === 'crystal_sword' ||
       weaponId === 'rune_greatsword' ||
@@ -2456,7 +3562,13 @@ export function createCatWarrior(textures: ProceduralTexturePack): CatWarriorRig
       weaponId === 'amethyst_wand' ||
       weaponId === 'astral_nova_staff' ||
       weaponId === 'azure_star_bow' ||
-      weaponId === 'eclipse_dagger';
+      weaponId === 'eclipse_dagger' ||
+      weaponId === 'arcane_rune_sword' ||
+      weaponId === 'astral_spellblade' ||
+      weaponId === 'sovereign_magic_sword' ||
+      weaponId === 'soul_flame_staff' ||
+      weaponId === 'phantom_pact_staff' ||
+      weaponId === 'abyssal_sovereign_staff';
     swordLight.visible = isGlowing;
     swordLight.color.setHex(
       weaponId === 'essence_battleaxe' ||
@@ -2465,30 +3577,61 @@ export function createCatWarrior(textures: ProceduralTexturePack): CatWarriorRig
         weaponId === 'seraphic_staff' ||
         weaponId === 'viper_dagger'
         ? 0x34d399
-        : weaponId === 'amethyst_wand' || weaponId === 'eclipse_dagger'
+        : weaponId === 'amethyst_wand' ||
+            weaponId === 'eclipse_dagger' ||
+            weaponId === 'soul_flame_staff' ||
+            weaponId === 'phantom_pact_staff' ||
+            weaponId === 'abyssal_sovereign_staff'
           ? 0xc084fc
           : 0x4be3ff,
     );
     arcMat.color.setHex(
-      weaponId === 'rune_greatsword' || weaponId === 'astral_nova_staff' || weaponId === 'azure_star_bow'
+      weaponId === 'rune_greatsword' ||
+        weaponId === 'astral_nova_staff' ||
+        weaponId === 'azure_star_bow' ||
+        weaponId === 'arcane_rune_sword' ||
+        weaponId === 'astral_spellblade' ||
+        weaponId === 'sovereign_magic_sword'
         ? 0x80f3ff
-        : weaponId === 'essence_battleaxe' ||
-            weaponId === 'emerald_wing_staff' ||
-            weaponId === 'sanctuary_staff' ||
-            weaponId === 'seraphic_staff' ||
-            weaponId === 'windstrider_bow' ||
-            weaponId === 'viper_dagger'
-          ? 0x6ee7b7
-          : weaponId === 'amethyst_wand' || weaponId === 'eclipse_dagger'
-            ? 0xd8b4fe
-            : weaponId === 'hunter_blade'
-              ? 0xfef08a
-              : weaponId === 'crystal_sword' || weaponId === 'crystal_wand'
-                ? 0x72ebff
-                : weaponId === 'iron_axe' || weaponId === 'iron_pickaxe'
-                  ? 0xfef08a
-                  : 0xe2e8f0,
+        : weaponId === 'cloth_wraps' || weaponId === 'iron_knuckles' || weaponId === 'dragon_fist_wraps'
+          ? 0xfb7185
+          : weaponId === 'essence_battleaxe' ||
+              weaponId === 'emerald_wing_staff' ||
+              weaponId === 'sanctuary_staff' ||
+              weaponId === 'seraphic_staff' ||
+              weaponId === 'windstrider_bow' ||
+              weaponId === 'viper_dagger'
+            ? 0x6ee7b7
+            : weaponId === 'amethyst_wand' ||
+                weaponId === 'eclipse_dagger' ||
+                weaponId === 'soul_flame_staff' ||
+                weaponId === 'phantom_pact_staff' ||
+                weaponId === 'abyssal_sovereign_staff'
+              ? 0xd8b4fe
+              : weaponId === 'hunter_blade'
+                ? 0xfef08a
+                : weaponId === 'crystal_sword' || weaponId === 'crystal_wand'
+                  ? 0x72ebff
+                  : weaponId === 'iron_axe' || weaponId === 'iron_pickaxe'
+                    ? 0xfef08a
+                    : 0xe2e8f0,
     );
+  };
+
+  const setHeldFood = (foodId: FoodId | null) => {
+    currentHeldFood = foodId;
+    if (foodId !== null) {
+      weaponSocket.visible = false;
+      swordLight.visible = false;
+      foodSocket.visible = true;
+      (Object.keys(foodMeshes) as FoodId[]).forEach((id) => {
+        foodMeshes[id].visible = id === foodId;
+      });
+    } else {
+      foodSocket.visible = false;
+      weaponSocket.visible = true;
+      setEquippedWeapon(currentWeapon);
+    }
   };
 
   // Golden Ironclad Warcry Aura Ring around warrior feet (fog: false safe)
@@ -2520,6 +3663,7 @@ export function createCatWarrior(textures: ProceduralTexturePack): CatWarriorRig
     isSprinting,
     isGrounded,
     isSwimming = false,
+    isFlying = false,
     verticalVel,
     swingTimer,
     swingCategory,
@@ -2531,7 +3675,12 @@ export function createCatWarrior(textures: ProceduralTexturePack): CatWarriorRig
     activeSkill = null,
     skillAnimProgress = 0,
     warcryActive = false,
+    heldFood = null,
+    eatAnimProgress = 0,
   }) => {
+    if (heldFood !== currentHeldFood) {
+      setHeldFood(heldFood ?? null);
+    }
     const moveRatio = THREE.MathUtils.clamp(speed / Math.max(maxSpeed, 0.1), 0, 1.35);
     smoothTurn = THREE.MathUtils.damp(smoothTurn, THREE.MathUtils.clamp(turnRate, -4, 4), 10, dt);
 
@@ -2664,6 +3813,44 @@ export function createCatWarrior(textures: ProceduralTexturePack): CatWarriorRig
       );
       headGroup.rotation.z = -stride * 0.035;
       headGroup.rotation.x = THREE.MathUtils.damp(headGroup.rotation.x, isSprinting ? -0.1 : -0.03, 10, dt);
+    } else if (isFlying && !isGrounded && !isSwimming) {
+      // Smooth aerodynamic glider / wing-spread flight pose
+      const hoverBob = Math.sin(time * 3.4) * 0.055;
+      const climbTilt = THREE.MathUtils.clamp(-verticalVel * 0.032, -0.26, 0.24);
+      bodyGroup.position.y = THREE.MathUtils.damp(bodyGroup.position.y, 0.08 + hoverBob, 10, dt);
+      bodyGroup.rotation.z = THREE.MathUtils.damp(bodyGroup.rotation.z, -smoothTurn * 0.14, 10, dt);
+      torso.rotation.x = THREE.MathUtils.damp(
+        torso.rotation.x,
+        (moveRatio > 0.12 ? (isSprinting ? 0.56 : 0.38) : 0.16) + climbTilt,
+        10,
+        dt,
+      );
+      torso.rotation.z = THREE.MathUtils.damp(torso.rotation.z, Math.sin(time * 2.5) * 0.04, 10, dt);
+      if (swingTimer <= 0) {
+        torso.rotation.y = THREE.MathUtils.damp(torso.rotation.y, 0, 10, dt);
+      }
+
+      // Wing-spread outstretched arms
+      const armGlideFlap = Math.sin(time * (moveRatio > 0.12 ? 6.5 : 3.2)) * 0.1;
+      leftArm.rotation.x = THREE.MathUtils.damp(leftArm.rotation.x, -0.35 + armGlideFlap, 10, dt);
+      leftArm.rotation.z = THREE.MathUtils.damp(leftArm.rotation.z, 1.18 + armGlideFlap * 0.4, 10, dt);
+      lForearm.rotation.x = THREE.MathUtils.damp(lForearm.rotation.x, -0.14, 10, dt);
+      if (swingTimer <= 0) {
+        rightArm.rotation.x = THREE.MathUtils.damp(rightArm.rotation.x, -0.35 - armGlideFlap, 10, dt);
+        rightArm.rotation.z = THREE.MathUtils.damp(rightArm.rotation.z, -1.18 - armGlideFlap * 0.4, 10, dt);
+        rForearm.rotation.x = THREE.MathUtils.damp(rForearm.rotation.x, -0.14, 10, dt);
+      }
+
+      // Aerodynamic swept-back legs
+      leftLeg.rotation.x = THREE.MathUtils.damp(leftLeg.rotation.x, 0.48 + Math.sin(time * 3.8) * 0.07, 10, dt);
+      rightLeg.rotation.x = THREE.MathUtils.damp(rightLeg.rotation.x, 0.62 - Math.sin(time * 3.8) * 0.07, 10, dt);
+      leftLegRig.knee.rotation.x = THREE.MathUtils.damp(leftLegRig.knee.rotation.x, 0.52, 10, dt);
+      rightLegRig.knee.rotation.x = THREE.MathUtils.damp(rightLegRig.knee.rotation.x, 0.46, 10, dt);
+
+      headGroup.position.y = THREE.MathUtils.damp(headGroup.position.y, 0.62, 10, dt);
+      headGroup.rotation.x = THREE.MathUtils.damp(headGroup.rotation.x, moveRatio > 0.12 ? -0.32 : -0.1, 10, dt);
+      headGroup.rotation.y = THREE.MathUtils.damp(headGroup.rotation.y, smoothTurn * 0.16, 10, dt);
+      headGroup.rotation.z = THREE.MathUtils.damp(headGroup.rotation.z, 0, 10, dt);
     } else if (!isGrounded) {
       bodyGroup.position.y = THREE.MathUtils.damp(bodyGroup.position.y, 0.04, 10, dt);
       bodyGroup.rotation.z = THREE.MathUtils.damp(bodyGroup.rotation.z, 0, 10, dt);
@@ -2829,7 +4016,13 @@ export function createCatWarrior(textures: ProceduralTexturePack): CatWarriorRig
       currentWeapon === 'amethyst_wand' ||
       currentWeapon === 'astral_nova_staff' ||
       currentWeapon === 'azure_star_bow' ||
-      currentWeapon === 'eclipse_dagger';
+      currentWeapon === 'eclipse_dagger' ||
+      currentWeapon === 'arcane_rune_sword' ||
+      currentWeapon === 'astral_spellblade' ||
+      currentWeapon === 'sovereign_magic_sword' ||
+      currentWeapon === 'soul_flame_staff' ||
+      currentWeapon === 'phantom_pact_staff' ||
+      currentWeapon === 'abyssal_sovereign_staff';
     if (swingTimer > 0) {
       const p = 1 - swingTimer; // 0 -> 1
       if (swingCategory === 'pickaxe') {
@@ -2856,7 +4049,7 @@ export function createCatWarrior(textures: ProceduralTexturePack): CatWarriorRig
         leftArm.rotation.z = 0.45 + draw * 0.35;
         torso.rotation.y = 0.36 * draw;
       } else if (swingCategory === 'staff' || swingCategory === 'wand') {
-        // Forward arcane / healing cast thrust
+        // Forward arcane / healing / summoner cast thrust
         const cast = Math.sin(p * Math.PI);
         rightArm.rotation.x = -1.85 + cast * 0.68;
         rightArm.rotation.z = -0.14 - cast * 0.18;
@@ -2868,6 +4061,17 @@ export function createCatWarrior(textures: ProceduralTexturePack): CatWarriorRig
         rightArm.rotation.x = -1.15 + snap * 0.95;
         rightArm.rotation.z = -0.55 + Math.sin(p * Math.PI) * 1.15;
         torso.rotation.y = Math.sin(p * Math.PI) * -0.52;
+      } else if (swingCategory === 'knuckles') {
+        // Bare-handed rapid twin-fist martial punch combo!
+        const combo = Math.sin(p * Math.PI * 2);
+        rightArm.rotation.x = -1.35 + combo * 0.85;
+        rightArm.rotation.z = -0.22;
+        rForearm.rotation.x = -0.25 + combo * 0.25;
+        leftArm.rotation.x = -1.35 - combo * 0.85;
+        leftArm.rotation.z = 0.22;
+        lForearm.rotation.x = -0.25 - combo * 0.25;
+        torso.rotation.y = combo * -0.38;
+        torso.rotation.x = 0.16 * Math.sin(p * Math.PI);
       } else {
         // Wide heroic horizontal sword slash!
         const windup = p < 0.28 ? -p / 0.28 : -1 + ((p - 0.28) / 0.72) * 2.4;
@@ -2886,19 +4090,50 @@ export function createCatWarrior(textures: ProceduralTexturePack): CatWarriorRig
         slashArc.visible = true;
         const arcP = (p - 0.22) / 0.6;
         slashArc.rotation.y = -0.85 + arcP * 2.0;
-        const scaleMult = currentWeapon === 'rune_greatsword' ? 1.32 : swingCategory === 'dagger' ? 0.82 : 1.0;
+        const scaleMult =
+          currentWeapon === 'rune_greatsword' || currentWeapon === 'sovereign_magic_sword'
+            ? 1.32
+            : swingCategory === 'dagger' || swingCategory === 'knuckles'
+              ? 0.88
+              : 1.0;
         slashArc.scale.setScalar((0.85 + arcP * 0.35) * scaleMult);
         (slashArc.material as THREE.MeshBasicMaterial).opacity = Math.sin(arcP * Math.PI) * 0.74;
       } else {
         slashArc.visible = false;
       }
     } else {
-      if (isGlowWeapon) {
-        const baseGlow = currentWeapon === 'rune_greatsword' ? 1.45 : 1.15;
+      if (isGlowWeapon && currentHeldFood === null) {
+        const baseGlow = currentWeapon === 'rune_greatsword' || currentWeapon === 'sovereign_magic_sword' ? 1.45 : 1.15;
         swordGlowMat.emissiveIntensity = baseGlow + nightBoost * 0.55 + Math.sin(time * 3.0) * 0.2;
         swordLight.intensity = 0.6 + nightBoost * 1.5 + Math.sin(time * 3.0) * 0.16;
       }
       slashArc.visible = false;
+    }
+
+    // Held 3D Food & Eating Choreography (visible in both 1st-person and 3rd-person!)
+    if (currentHeldFood !== null && swingTimer <= 0 && !activeSkill) {
+      if (eatAnimProgress > 0 && eatAnimProgress < 1) {
+        const raise = Math.sin(Math.min(1, eatAnimProgress / 0.22) * Math.PI * 0.5);
+        const lower = eatAnimProgress > 0.78 ? 1 - (eatAnimProgress - 0.78) / 0.22 : 1;
+        const armMix = raise * lower;
+        const biteBob = Math.sin(eatAnimProgress * Math.PI * 6);
+        rightArm.rotation.x = THREE.MathUtils.lerp(rightArm.rotation.x, -1.42 + biteBob * 0.15, armMix);
+        rightArm.rotation.z = THREE.MathUtils.lerp(rightArm.rotation.z, -0.34, armMix);
+        rForearm.rotation.x = THREE.MathUtils.lerp(rForearm.rotation.x, -0.88 + biteBob * 0.18, armMix);
+        headGroup.rotation.x += armMix * (0.14 + Math.max(0, biteBob) * 0.11);
+        leftEar.rotation.z += armMix * Math.abs(biteBob) * 0.08;
+        rightEar.rotation.z -= armMix * Math.abs(biteBob) * 0.08;
+        const biteScale = eatAnimProgress > 0.72 ? Math.max(0.25, 1 - (eatAnimProgress - 0.72) * 2.5) : 1.08;
+        foodSocket.scale.setScalar(biteScale);
+      } else {
+        // Casual raised presentation pose so held food is clearly visible in hand
+        rightArm.rotation.x = THREE.MathUtils.damp(rightArm.rotation.x, -0.78 + Math.sin(time * 2.4) * 0.03, 12, dt);
+        rightArm.rotation.z = THREE.MathUtils.damp(rightArm.rotation.z, -0.22, 12, dt);
+        rForearm.rotation.x = THREE.MathUtils.damp(rForearm.rotation.x, -0.58, 12, dt);
+        foodSocket.scale.setScalar(1.0);
+      }
+    } else {
+      foodSocket.scale.setScalar(1.0);
     }
 
     // Healer floating golden halo hover
@@ -2912,7 +4147,7 @@ export function createCatWarrior(textures: ProceduralTexturePack): CatWarriorRig
     if (activeSkill && skillAnimProgress > 0 && skillAnimProgress < 1) {
       const sp = skillAnimProgress;
       if (activeSkill === 'whirlwind') {
-        if (currentClass === 'warrior' || currentClass === 'rogue') {
+        if (currentClass === 'warrior' || currentClass === 'rogue' || currentClass === 'spellblade') {
           bodyGroup.rotation.y = sp * Math.PI * 4;
           rightArm.rotation.x = -1.25;
           rightArm.rotation.z = -1.15;
@@ -2922,27 +4157,42 @@ export function createCatWarrior(textures: ProceduralTexturePack): CatWarriorRig
           slashArc.rotation.y = sp * Math.PI * 6;
           slashArc.scale.setScalar(1.65 + Math.sin(sp * Math.PI) * 0.45);
           (slashArc.material as THREE.MeshBasicMaterial).opacity = Math.sin(sp * Math.PI) * 0.92;
+        } else if (currentClass === 'martial_artist') {
+          // Rapid twin-fist barrage flurry!
+          const barrage = Math.sin(sp * Math.PI * 10);
+          rightArm.rotation.x = -1.45 + barrage * 0.72;
+          leftArm.rotation.x = -1.45 - barrage * 0.72;
+          torso.rotation.y = barrage * 0.35;
+          slashArc.visible = true;
+          slashArc.rotation.y = sp * Math.PI * 5;
+          slashArc.scale.setScalar(1.35);
+          (slashArc.material as THREE.MeshBasicMaterial).opacity = Math.sin(sp * Math.PI) * 0.85;
         } else {
-          // Ranged burst cast pose for Archer / Healer / Mage
+          // Ranged burst cast pose for Archer / Healer / Mage / Summoner
           const burst = Math.sin(sp * Math.PI);
           rightArm.rotation.x = -1.9 + burst * 0.5;
           leftArm.rotation.x = -1.45;
           torso.rotation.x = -0.12 * burst;
         }
       } else if (activeSkill === 'vanguard_dash') {
-        bodyGroup.rotation.y = 0;
+        bodyGroup.rotation.y = currentClass === 'martial_artist' ? sp * Math.PI * 4 : 0;
         torso.rotation.x = 0.42 * Math.sin(sp * Math.PI);
         rightArm.rotation.x = -1.65 + sp * 0.45;
         rightArm.rotation.z = -0.18;
         leftArm.rotation.x = 0.65;
-        slashArc.visible = sp > 0.2 && (currentClass === 'warrior' || currentClass === 'rogue');
+        if (currentClass === 'martial_artist') {
+          rightLeg.rotation.x = -1.15;
+          leftLeg.rotation.x = 0.35;
+        }
+        slashArc.visible =
+          sp > 0.2 && (currentClass === 'warrior' || currentClass === 'rogue' || currentClass === 'spellblade' || currentClass === 'martial_artist');
         slashArc.rotation.y = 0.1;
         slashArc.scale.setScalar(1.45);
         (slashArc.material as THREE.MeshBasicMaterial).opacity = Math.sin(sp * Math.PI) * 0.85;
       } else if (activeSkill === 'earthbreaker') {
         bodyGroup.rotation.y = 0;
         const leap = Math.sin(sp * Math.PI);
-        bodyGroup.position.y += leap * (currentClass === 'warrior' ? 0.68 : 0.36);
+        bodyGroup.position.y += leap * (currentClass === 'warrior' || currentClass === 'martial_artist' ? 0.68 : 0.36);
         const slamSwing = sp < 0.45 ? -sp / 0.45 : -1 + ((sp - 0.45) / 0.55) * 2.55;
         rightArm.rotation.x = -1.75 + slamSwing * 1.45;
         leftArm.rotation.x = -1.55 + slamSwing * 1.25;
@@ -2980,7 +4230,13 @@ export function createCatWarrior(textures: ProceduralTexturePack): CatWarriorRig
               ? 0xa855f7
               : currentClass === 'rogue'
                 ? 0x94a3b8
-                : 0xfde047,
+                : currentClass === 'martial_artist'
+                  ? 0xef4444
+                  : currentClass === 'spellblade'
+                    ? 0x38bdf8
+                    : currentClass === 'summoner'
+                      ? 0xc084fc
+                      : 0xfde047,
       );
     } else {
       warcryRing.visible = false;
@@ -2998,13 +4254,20 @@ export function createCatWarrior(textures: ProceduralTexturePack): CatWarriorRig
       currentArmor === 'amethyst_robe' ||
       currentArmor === 'astral_archmage' ||
       currentArmor === 'nightshade_gear' ||
-      currentArmor === 'eclipse_shroud';
+      currentArmor === 'eclipse_shroud' ||
+      currentArmor === 'celestial_brawler_gi' ||
+      currentArmor === 'spellblade_cloak' ||
+      currentArmor === 'astral_knight_plate' ||
+      currentArmor === 'arcane_sovereign_mail' ||
+      currentArmor === 'summoner_cloak' ||
+      currentArmor === 'soul_binder_robe' ||
+      currentArmor === 'abyssal_necrolord_vestment';
     if (hasCape) {
       const capeLift =
-        0.12 +
+        (isFlying && !isGrounded ? 0.62 : 0.12) +
         moveRatio * (isSprinting ? 0.56 : 0.34) +
         (!isGrounded ? THREE.MathUtils.clamp(-verticalVel * 0.04, -0.1, 0.36) : 0) +
-        Math.sin(time * (isSprinting ? 10.5 : 4.2)) * (0.045 + moveRatio * 0.05);
+        Math.sin(time * (isSprinting || isFlying ? 11.2 : 4.2)) * (0.045 + moveRatio * 0.05);
       capePivot.rotation.x = THREE.MathUtils.damp(capePivot.rotation.x, capeLift, 11, dt);
       capePivot.rotation.z = THREE.MathUtils.damp(
         capePivot.rotation.z,
@@ -3037,6 +4300,7 @@ export function createCatWarrior(textures: ProceduralTexturePack): CatWarriorRig
     setClass,
     setEquippedWeapon,
     setEquippedArmor,
+    setHeldFood,
     updateAnimation,
     dispose: () => {
       geometries.forEach((g) => g.dispose());

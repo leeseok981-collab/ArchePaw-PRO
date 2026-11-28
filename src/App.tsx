@@ -2,7 +2,10 @@ import React, { Component, lazy, Suspense, useCallback, useEffect, useRef, useSt
 import type { User } from 'firebase/auth';
 import { GameEngine } from './game/engine';
 import {
+  AnySkillId,
   ArmorId,
+  computeJewelBonusSummary,
+  CookingRecipeId,
   DailyQuestId,
   DEFAULT_HOTBAR_SLOTS,
   EmoteId,
@@ -14,11 +17,13 @@ import {
   HousingMaterial,
   HousingStageId,
   HudSnapshot,
+  JewelId,
+  MapPingKind,
   PlayerClassId,
   QuestId,
+  SeedId,
   SpawnEggId,
   TimePreset,
-  WarriorSkillId,
   WeaponId,
   WeatherKind,
   WORLD_TIERS,
@@ -31,44 +36,85 @@ import {
   loadWorldList,
 } from './game/saveSystem';
 import {
+  createGuestProfile,
+  DEFAULT_SAVED_SERVERS,
+  detectTouchDevice,
   GameSettings,
+  getOrCreateGuestFriendKey,
+  loadKeepLoggedIn,
+  loadLocalFriendsBackup,
   loadLocalPlayHistory,
+  loadLocalPlayerStats,
   loadLocalProfile,
   loadLocalSavedServers,
   loadSettings,
   makeSafeDocId,
   PlayHistoryEntry,
-  PRESET_AVATARS,
   sanitizeRoomCode,
   SavedServerEntry,
+  saveKeepLoggedIn,
+  saveLocalFriendsBackup,
   saveLocalPlayHistory,
   saveLocalProfile,
   saveLocalSavedServers,
   saveSettings,
+  StoredFriendBackup,
   UserProfile,
 } from './game/userConfig';
 import {
   addCloudPlayHistory,
+  deleteCloudFriendRequest,
   deleteCloudPlayHistoryEntry,
   deleteCloudSavedServer,
+  fallbackFriendCodeForKey,
+  fetchAcceptedOutgoingCloudFriendRequests,
+  fetchCloudFriends,
   fetchCloudPlayHistory,
   fetchCloudSavedServers,
   fetchCloudUserProfile,
+  getFirebaseAuthErrorKorean,
+  resolveGoogleRedirectResult,
   saveCloudUserProfile,
+  setFirebasePersistence,
   signInWithGooglePopup,
   signOutAccount,
   subscribeAuth,
   testConnection,
+  upsertCloudFriend,
   upsertCloudSavedServer,
+  upsertPublicFriendProfile,
 } from './firebase';
+import {
+  addNaverPlayHistory,
+  deleteNaverPlayHistoryEntry,
+  deleteNaverSavedServer,
+  fetchNaverSession,
+  type NaverAuthBundle,
+  type NaverAuthUser,
+  saveNaverCloudProfile,
+  signOutNaverAccount,
+  updateNaverSessionPersistence,
+  upsertNaverSavedServer,
+} from './naverAuth';
 import { CreateWorldInput, TitleScreen } from './components/TitleScreen';
 import { WorldLoadingScreen } from './components/WorldLoadingScreen';
 import { GameHud } from './components/GameHud';
 import type { WorkshopTab } from './components/WorkshopModal';
 import { MobileControls } from './components/MobileControls';
 import { SettingsModal } from './components/SettingsModal';
-import { MultiplayerModal } from './components/MultiplayerModal';
+import { JoinCharacterConfig, MultiplayerModal } from './components/MultiplayerModal';
 import { ProfileModal } from './components/ProfileModal';
+import { WaveDropIntroOverlay } from './components/WaveDropIntroOverlay';
+import { SecurityGatewayModal } from './components/SecurityGatewayModal';
+import { LoginModal } from './components/LoginModal';
+import { AdminSecurityDashboard } from './components/AdminSecurityDashboard';
+import { EmailVerificationModal } from './components/EmailVerificationModal';
+import { InquiryModal } from './components/InquiryModal';
+import { apiUrl } from './apiBase';
+import { useArchiTalk } from './architalk/useArchiTalk';
+import { ArchiTalkWorkspace } from './components/architalk/ArchiTalkWorkspace';
+import { VoiceCallWindow } from './components/architalk/VoiceCallWindow';
+import { ScreenShareModal } from './components/architalk/ScreenShareModal';
 
 const WorkshopModal = lazy(() =>
   import('./components/WorkshopModal').then((m) => ({ default: m.WorkshopModal })),
@@ -78,6 +124,12 @@ const MasteryModal = lazy(() =>
 );
 const TrialTowerModal = lazy(() =>
   import('./components/TrialTowerModal').then((m) => ({ default: m.TrialTowerModal })),
+);
+const CookingModal = lazy(() =>
+  import('./components/CookingModal').then((m) => ({ default: m.CookingModal })),
+);
+const WorldMapModal = lazy(() =>
+  import('./components/WorldMapModal').then((m) => ({ default: m.WorldMapModal })),
 );
 
 class AppErrorBoundary extends Component<
@@ -140,9 +192,11 @@ const INITIAL_HUD: HudSnapshot = {
   maxHunger: 100,
   selectedFood: 'apple',
   cameraMode: 'third_back',
+  cameraLocked: false,
   isFullscreen: false,
   isSprinting: false,
   isGrounded: true,
+  isFlying: false,
   isSwimming: false,
   breath: 100,
   maxBreath: 100,
@@ -157,6 +211,8 @@ const INITIAL_HUD: HudSnapshot = {
     leather: 0,
     fang: 0,
     essence: 0,
+    water_jewel: 0,
+    flame_stone: 0,
     potion: 1,
     apple: 2,
     berry: 2,
@@ -166,6 +222,17 @@ const INITIAL_HUD: HudSnapshot = {
     cactus_fruit: 0,
     carrot: 0,
     meat: 0,
+    wheat: 0,
+    carrot_soup: 0,
+    berry_jam: 0,
+    honey_wheat_bread: 0,
+    grilled_skewer: 0,
+    royal_steak: 0,
+    carrot_seed: 1,
+    berry_seed: 0,
+    wheat_seed: 1,
+    workbench: 0,
+    cooking_counter: 0,
   },
   upgrades: { toolLevel: 1, bootsLevel: 1, armorLevel: 1 },
   ownedWeapons: ['crystal_sword'],
@@ -194,10 +261,21 @@ const INITIAL_HUD: HudSnapshot = {
   bossesDefeated: 0,
   activeBoss: null,
   warriorSkills: [],
+  allSkills: [],
+  equippedSkillSlots: ['whirlwind', 'vanguard_dash', 'earthbreaker', 'warcry'],
+  effectiveSkillSlots: [],
+  advancementTier: 0,
+  capturedMonsters: [],
+  activeSummons: [],
   skillMasteryPoints: 1,
   warcryBuffRemaining: 0,
   warcryBuffDuration: 8,
   proficiencies: [],
+  equippedJewels: [null, null, null, null, null, null],
+  jewelBonuses: computeJewelBonusSummary([null, null, null, null, null, null]),
+  inWaterfallCavern: false,
+  inVolcanoCavern: false,
+  waveDropIntroEvent: null,
   minimapEntities: [],
   bannerMessage: null,
   webglError: null,
@@ -224,6 +302,7 @@ const INITIAL_HUD: HudSnapshot = {
     previewSnapped: false,
     previewRotationDeg: 0,
     previewLevel: 0,
+    placingFromInventory: null,
     gridSnap: true,
     freeRotate: false,
     heightOffset: 0,
@@ -255,9 +334,11 @@ const INITIAL_HUD: HudSnapshot = {
     activeBossTitle: null,
   },
   nearbyMonsters: [],
+  mapPings: [],
   lastSavedAt: null,
   hasSavedGame: false,
   saveSummary: null,
+  playerStats: typeof window !== 'undefined' ? loadLocalPlayerStats() : undefined,
   fps: 60,
 };
 
@@ -312,8 +393,9 @@ function ArchePawApp() {
   // Detailed Settings & Performance Optimization State
   const [settings, setSettings] = useState<GameSettings>(() => loadSettings());
 
-  // Firebase Auth + Profile + Minecraft-style Multiplayer Server List & Play History
+  // Firebase + Naver Auth + Profile + Minecraft-style Multiplayer Server List & Play History
   const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
+  const [naverUser, setNaverUser] = useState<NaverAuthUser | null>(null);
   const [authBusy, setAuthBusy] = useState(false);
   const [noticeToast, setNoticeToast] = useState<string | null>(null);
   const [profile, setProfile] = useState<UserProfile>(() => loadLocalProfile());
@@ -324,20 +406,25 @@ function ArchePawApp() {
     loadLocalPlayHistory(),
   );
 
-  const [mobileTouchEnabled, setMobileTouchEnabled] = useState<boolean>(() => {
-    if (typeof window === 'undefined') return false;
-    const coarse = window.matchMedia?.('(pointer: coarse)')?.matches ?? false;
-    return coarse || window.innerWidth < 820;
-  });
+  const [mobileTouchEnabled, setMobileTouchEnabled] = useState<boolean>(() =>
+    detectTouchDevice(),
+  );
+  const manualTouchOverrideRef = useRef(false);
   const [questLogOpen, setQuestLogOpen] = useState<boolean>(() => {
     if (typeof window === 'undefined') return true;
     return window.innerWidth >= 820;
+  });
+  const [minimapOpen, setMinimapOpen] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return true;
+    return window.innerWidth >= 768;
   });
   const [emoteWheelOpen, setEmoteWheelOpen] = useState(false);
   const [masteryOpen, setMasteryOpen] = useState(false);
   const [trialTowerOpen, setTrialTowerOpen] = useState(false);
   const [workshopOpen, setWorkshopOpen] = useState(false);
-  const [workshopTab, setWorkshopTab] = useState<WorkshopTab>('forge');
+  const [workshopTab, setWorkshopTab] = useState<WorkshopTab>('inventory');
+  const [cookingModalOpen, setCookingModalOpen] = useState(false);
+  const [worldMapOpen, setWorldMapOpen] = useState(false);
 
   // World List & Loading Screen State
   const [worlds, setWorlds] = useState<WorldRecord[]>(() => loadWorldList());
@@ -352,6 +439,46 @@ function ArchePawApp() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [multiplayerOpen, setMultiplayerOpen] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
+  const [securityVerified, setSecurityVerified] = useState<boolean>(false);
+  const [keepLoggedIn, setKeepLoggedIn] = useState<boolean>(() => loadKeepLoggedIn());
+  const [verifiedGoogleUids, setVerifiedGoogleUids] = useState<string[]>(() => {
+    if (typeof window === 'undefined') return [];
+    try {
+      const storage = loadKeepLoggedIn() ? localStorage : sessionStorage;
+      const raw = storage.getItem('archepaw_verified_google_uids_v1');
+      const parsed = raw ? JSON.parse(raw) : [];
+      return Array.isArray(parsed) ? parsed.filter((v): v is string => typeof v === 'string') : [];
+    } catch {
+      return [];
+    }
+  });
+  const [loginModalOpen, setLoginModalOpen] = useState(false);
+  const [loginModalMode, setLoginModalMode] = useState<'login' | 'register'>('login');
+  const [loginSwitchMode, setLoginSwitchMode] = useState(false);
+  const [adminDashboardOpen, setAdminDashboardOpen] = useState(false);
+  const [inquiryOpen, setInquiryOpen] = useState(false);
+  const [inquiryMode, setInquiryMode] = useState<'compose' | 'inbox'>('compose');
+  const [unreadInquiryCount, setUnreadInquiryCount] = useState(0);
+  const [isScreenShareModalOpen, setIsScreenShareModalOpen] = useState(false);
+  const [mobileDockCollapsed, setMobileDockCollapsed] = useState<boolean>(
+    () => typeof window !== 'undefined' && window.innerWidth < 820,
+  );
+  const activeAccountKeyRef = useRef<string | null>(null);
+  const archiTalkRefreshRef = useRef<(() => Promise<void>) | null>(null);
+
+  useEffect(() => {
+    if (typeof window !== 'undefined') {
+      try {
+        localStorage.removeItem('archepaw_security_verified');
+      } catch {
+        // ignore
+      }
+    }
+  }, []);
+
+  const handleSecurityVerified = useCallback(() => {
+    setSecurityVerified(true);
+  }, []);
 
   const clearLoadingTimers = useCallback(() => {
     for (const id of loadingTimersRef.current) {
@@ -391,12 +518,303 @@ function ArchePawApp() {
     };
   }, []);
 
+  // Auto-switch touch joystick/buttons vs PC mouse controls on pointer interaction
+  useEffect(() => {
+    const onPointerDown = (e: PointerEvent) => {
+      if (manualTouchOverrideRef.current) return;
+      if (e.pointerType === 'touch') {
+        setMobileTouchEnabled(true);
+      } else if (e.pointerType === 'mouse' && window.innerWidth >= 768) {
+        setMobileTouchEnabled(false);
+      }
+    };
+    window.addEventListener('pointerdown', onPointerDown, { passive: true });
+    return () => window.removeEventListener('pointerdown', onPointerDown);
+  }, []);
+
+  const resetAccountScopedState = useCallback((nextNickname?: string) => {
+    const freshProfile = createGuestProfile(nextNickname);
+    const freshServers = DEFAULT_SAVED_SERVERS.map((s) => ({ ...s }));
+    setProfile(freshProfile);
+    saveLocalProfile(freshProfile);
+    engineRef.current?.setMultiplayerName(freshProfile.nickname);
+    setSavedServers(freshServers);
+    saveLocalSavedServers(freshServers);
+    setPlayHistory([]);
+    saveLocalPlayHistory([]);
+  }, []);
+
+  const persistVerifiedGoogleUids = useCallback((uids: string[], keep: boolean) => {
+    try {
+      if (keep) {
+        localStorage.setItem('archepaw_verified_google_uids_v1', JSON.stringify(uids));
+        sessionStorage.removeItem('archepaw_verified_google_uids_v1');
+      } else {
+        sessionStorage.setItem('archepaw_verified_google_uids_v1', JSON.stringify(uids));
+        localStorage.removeItem('archepaw_verified_google_uids_v1');
+      }
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, []);
+
+  const hydrateAccountFriends = useCallback(
+    async (info: {
+      accountKey: string;
+      nickname: string;
+      avatarData?: string | null;
+      fbUser?: User | null;
+    }) => {
+      try {
+        const headers: Record<string, string> = {
+          'Content-Type': 'application/json',
+          'X-Requested-With': 'XMLHttpRequest',
+          'X-Guest-Friend-Key': getOrCreateGuestFriendKey(),
+        };
+        if (info.fbUser) {
+          const token = await info.fbUser.getIdToken().catch(() => null);
+          if (token) headers.Authorization = `Bearer ${token}`;
+        }
+        const hbRes = await fetch(apiUrl('/api/friends/heartbeat'), {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers,
+          body: JSON.stringify({
+            nickname: info.nickname,
+            avatarData:
+              typeof info.avatarData === 'string' && info.avatarData.startsWith('https://')
+                ? info.avatarData
+                : undefined,
+          }),
+        }).catch(() => null);
+        const hbData =
+          hbRes && hbRes.ok
+            ? ((await hbRes.json().catch(() => null)) as { myFriendCode?: string } | null)
+            : null;
+
+        const mergedMap = new Map<string, StoredFriendBackup>();
+        for (const lf of loadLocalFriendsBackup(info.accountKey)) {
+          mergedMap.set(lf.playerKey, lf);
+        }
+
+        if (info.fbUser) {
+          const uid = info.fbUser.uid;
+          void upsertPublicFriendProfile(uid, {
+            friendCode: hbData?.myFriendCode || fallbackFriendCodeForKey(`fb:${uid}`),
+            nickname: info.nickname,
+            avatarUrl: info.avatarData || null,
+          });
+          const [cloudFriends, acceptedOutgoing] = await Promise.all([
+            fetchCloudFriends(uid),
+            fetchAcceptedOutgoingCloudFriendRequests(uid),
+          ]);
+          if (cloudFriends) {
+            for (const cf of cloudFriends) {
+              mergedMap.set(cf.playerKey, {
+                playerKey: cf.playerKey,
+                friendCode: cf.friendCode,
+                nickname: cf.nickname,
+                avatarData: cf.avatarData || null,
+              });
+            }
+          }
+          for (const acc of acceptedOutgoing) {
+            if (acc.toKey && acc.toKey !== `fb:${uid}`) {
+              const promoted: StoredFriendBackup = {
+                playerKey: acc.toKey,
+                friendCode: acc.toCode,
+                nickname: acc.toNickname,
+                avatarData: null,
+              };
+              mergedMap.set(acc.toKey, promoted);
+              void upsertCloudFriend(uid, promoted);
+            }
+            void deleteCloudFriendRequest(acc.id);
+          }
+        }
+
+        const toSync = Array.from(mergedMap.values());
+        if (toSync.length > 0) {
+          await fetch(apiUrl('/api/friends/sync'), {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers,
+            body: JSON.stringify({ friends: toSync }),
+          }).catch(() => {});
+        }
+
+        const friendsRes = await fetch(apiUrl('/api/friends'), {
+          method: 'GET',
+          credentials: 'same-origin',
+          headers,
+        }).catch(() => null);
+        if (friendsRes && friendsRes.ok) {
+          const friendsData = (await friendsRes.json().catch(() => null)) as {
+            success?: boolean;
+            friends?: Array<{
+              playerKey: string;
+              friendCode: string;
+              nickname: string;
+              avatarData?: string | null;
+            }>;
+          } | null;
+          if (friendsData?.success && Array.isArray(friendsData.friends)) {
+            const accountFriends = friendsData.friends
+              .filter((f) => !f.playerKey.startsWith('guest:'))
+              .map((f) => ({
+                playerKey: f.playerKey,
+                friendCode: f.friendCode,
+                nickname: f.nickname,
+                avatarData: f.avatarData || null,
+              }));
+            saveLocalFriendsBackup(info.accountKey, accountFriends);
+            if (info.fbUser) {
+              for (const f of accountFriends) {
+                if (!mergedMap.has(f.playerKey)) {
+                  void upsertCloudFriend(info.fbUser.uid, f);
+                }
+              }
+            }
+          }
+        }
+        await archiTalkRefreshRef.current?.();
+      } catch {
+        // ignore transient friend hydration failure
+      }
+    },
+    [],
+  );
+
+  const applyNaverBundle = useCallback((bundle: NaverAuthBundle) => {
+    const nextKey = `naver:${bundle.user.uid}`;
+    const isAccountChange =
+      activeAccountKeyRef.current !== null && activeAccountKeyRef.current !== nextKey;
+    activeAccountKeyRef.current = nextKey;
+
+    setNaverUser(bundle.user);
+
+    const localProf = loadLocalProfile();
+    let resolvedProfile: UserProfile;
+    if (bundle.profile && bundle.profile.nickname) {
+      const resolvedKind =
+        bundle.profile.avatarKind === 'naver' || bundle.profile.avatarKind === 'upload'
+          ? bundle.profile.avatarKind
+          : 'none';
+      const resolved: UserProfile = {
+        nickname: bundle.profile.nickname,
+        avatarData:
+          resolvedKind !== 'none'
+            ? bundle.profile.avatarData || bundle.user.profileImage || ''
+            : '',
+        avatarKind: resolvedKind,
+      };
+      resolvedProfile = resolved;
+      setProfile(resolved);
+      saveLocalProfile(resolved);
+      engineRef.current?.setMultiplayerName(resolved.nickname);
+    } else {
+      const hasCustomLocalName =
+        !isAccountChange &&
+        localProf.nickname &&
+        !localProf.nickname.startsWith('모험가') &&
+        !localProf.nickname.startsWith('냥기사');
+      const resolvedName = (
+        bundle.user.nickname ||
+        (hasCustomLocalName ? localProf.nickname : '모험가')
+      ).slice(0, 20);
+      const keepLocalUpload = !isAccountChange && localProf.avatarKind === 'upload';
+      const resolved: UserProfile = {
+        nickname: resolvedName,
+        avatarData: keepLocalUpload ? localProf.avatarData : bundle.user.profileImage || '',
+        avatarKind: keepLocalUpload
+          ? 'upload'
+          : bundle.user.profileImage
+            ? 'naver'
+            : 'none',
+      };
+      resolvedProfile = resolved;
+      setProfile(resolved);
+      saveLocalProfile(resolved);
+      engineRef.current?.setMultiplayerName(resolved.nickname);
+      void saveNaverCloudProfile(resolved);
+    }
+
+    if (isAccountChange) {
+      const nextServers =
+        bundle.savedServers.length > 0
+          ? bundle.savedServers
+          : DEFAULT_SAVED_SERVERS.map((s) => ({ ...s }));
+      setSavedServers(nextServers);
+      saveLocalSavedServers(nextServers);
+      setPlayHistory(bundle.playHistory);
+      saveLocalPlayHistory(bundle.playHistory);
+    } else {
+      if (bundle.savedServers.length > 0) {
+        const mergedServers = mergeSavedServers(bundle.savedServers, loadLocalSavedServers());
+        setSavedServers(mergedServers);
+        saveLocalSavedServers(mergedServers);
+      }
+      if (bundle.playHistory.length > 0) {
+        const mergedHistory = mergePlayHistory(bundle.playHistory, loadLocalPlayHistory());
+        setPlayHistory(mergedHistory);
+        saveLocalPlayHistory(mergedHistory);
+      }
+    }
+
+    void hydrateAccountFriends({
+      accountKey: nextKey,
+      nickname: resolvedProfile.nickname,
+      avatarData:
+        resolvedProfile.avatarKind === 'naver' ? resolvedProfile.avatarData : null,
+    });
+  }, [hydrateAccountFriends]);
+
+  const handleNaverAuthenticated = useCallback(
+    (bundle: NaverAuthBundle) => {
+      if (firebaseUser) {
+        void signOutAccount().catch(() => {});
+      }
+      setLoginSwitchMode(false);
+      applyNaverBundle(bundle);
+    },
+    [applyNaverBundle, firebaseUser],
+  );
+
+  const openLoginWithMode = useCallback((mode: 'login' | 'register') => {
+    setLoginSwitchMode(false);
+    setLoginModalMode(mode);
+    setLoginModalOpen(true);
+  }, []);
+
+  // Restore Naver server session on load / return visit
+  useEffect(() => {
+    if (typeof navigator !== 'undefined' && !navigator.onLine) return;
+    let cancelled = false;
+    void fetchNaverSession().then((bundle) => {
+      if (!cancelled && bundle) {
+        applyNaverBundle(bundle);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [applyNaverBundle]);
+
   // Firebase connectivity probe + Auth subscription + Cloud Sync
   useEffect(() => {
     void testConnection();
+    void resolveGoogleRedirectResult();
     const unsub = subscribeAuth((user) => {
       setFirebaseUser(user);
+      if (user) {
+        setNaverUser(null);
+      }
       if (!user || !navigator.onLine) return;
+
+      const nextKey = `fb:${user.uid}`;
+      const isAccountChange =
+        activeAccountKeyRef.current !== null && activeAccountKeyRef.current !== nextKey;
+      activeAccountKeyRef.current = nextKey;
 
       void (async () => {
         const [cloudProfile, cloudServers, cloudHistory] = await Promise.all([
@@ -406,59 +824,81 @@ function ArchePawApp() {
         ]);
 
         const localProf = loadLocalProfile();
+        let resolvedProfile: UserProfile;
         if (cloudProfile && cloudProfile.nickname) {
+          const resolvedKind =
+            cloudProfile.avatarKind === 'google' || cloudProfile.avatarKind === 'upload'
+              ? cloudProfile.avatarKind
+              : 'none';
           const resolved: UserProfile = {
             nickname: cloudProfile.nickname,
             avatarData:
-              cloudProfile.avatarData ||
-              user.photoURL ||
-              localProf.avatarData ||
-              PRESET_AVATARS[0].src,
-            avatarKind: cloudProfile.avatarKind,
+              resolvedKind !== 'none' ? cloudProfile.avatarData || user.photoURL || '' : '',
+            avatarKind: resolvedKind,
           };
+          resolvedProfile = resolved;
           setProfile(resolved);
           saveLocalProfile(resolved);
           engineRef.current?.setMultiplayerName(resolved.nickname);
         } else {
-          // Initialize cloud profile from Google account or existing local profile
-          const fallbackName =
-            localProf.nickname && !localProf.nickname.startsWith('모험가')
-              ? localProf.nickname
-              : (user.displayName || localProf.nickname || '모험가').slice(0, 20);
+          // Initialize cloud profile from Google account or clean default
+          const hasCustomLocalName =
+            !isAccountChange &&
+            localProf.nickname &&
+            !localProf.nickname.startsWith('모험가') &&
+            !localProf.nickname.startsWith('냥기사');
+          const fallbackName = hasCustomLocalName
+            ? localProf.nickname
+            : (user.displayName || '모험가').slice(0, 20);
+          const keepLocalUpload = !isAccountChange && localProf.avatarKind === 'upload';
           const resolved: UserProfile = {
             nickname: fallbackName,
-            avatarData:
-              localProf.avatarKind === 'upload'
-                ? localProf.avatarData
-                : user.photoURL || localProf.avatarData || PRESET_AVATARS[0].src,
-            avatarKind:
-              localProf.avatarKind === 'upload'
-                ? 'upload'
-                : user.photoURL
-                  ? 'google'
-                  : localProf.avatarKind,
+            avatarData: keepLocalUpload ? localProf.avatarData : user.photoURL || '',
+            avatarKind: keepLocalUpload ? 'upload' : user.photoURL ? 'google' : 'none',
           };
+          resolvedProfile = resolved;
           setProfile(resolved);
           saveLocalProfile(resolved);
           engineRef.current?.setMultiplayerName(resolved.nickname);
           void saveCloudUserProfile(user.uid, resolved);
         }
 
-        if (cloudServers) {
-          const mergedServers = mergeSavedServers(cloudServers, loadLocalSavedServers());
-          setSavedServers(mergedServers);
-          saveLocalSavedServers(mergedServers);
+        if (isAccountChange) {
+          const nextServers =
+            cloudServers && cloudServers.length > 0
+              ? cloudServers
+              : DEFAULT_SAVED_SERVERS.map((s) => ({ ...s }));
+          setSavedServers(nextServers);
+          saveLocalSavedServers(nextServers);
+          const nextHistory = cloudHistory || [];
+          setPlayHistory(nextHistory);
+          saveLocalPlayHistory(nextHistory);
+        } else {
+          if (cloudServers) {
+            const mergedServers = mergeSavedServers(cloudServers, loadLocalSavedServers());
+            setSavedServers(mergedServers);
+            saveLocalSavedServers(mergedServers);
+          }
+          if (cloudHistory) {
+            const mergedHistory = mergePlayHistory(cloudHistory, loadLocalPlayHistory());
+            setPlayHistory(mergedHistory);
+            saveLocalPlayHistory(mergedHistory);
+          }
         }
 
-        if (cloudHistory) {
-          const mergedHistory = mergePlayHistory(cloudHistory, loadLocalPlayHistory());
-          setPlayHistory(mergedHistory);
-          saveLocalPlayHistory(mergedHistory);
-        }
+        void hydrateAccountFriends({
+          accountKey: nextKey,
+          nickname: resolvedProfile.nickname,
+          avatarData:
+            resolvedProfile.avatarKind === 'google'
+              ? resolvedProfile.avatarData
+              : user.photoURL || null,
+          fbUser: user,
+        });
       })();
     });
     return () => unsub();
-  }, []);
+  }, [hydrateAccountFriends]);
 
   const pushFeedback = useCallback((item: FloatingFeedback) => {
     setFeedbacks((prev) => [...prev.slice(-6), item]);
@@ -471,6 +911,8 @@ function ArchePawApp() {
     setEmoteWheelOpen(false);
     setMasteryOpen(false);
     setTrialTowerOpen(false);
+    setCookingModalOpen(false);
+    setWorldMapOpen(false);
     setSettingsOpen(false);
     setMultiplayerOpen(false);
     setProfileOpen(false);
@@ -479,17 +921,34 @@ function ArchePawApp() {
     engineRef.current?.setPhase('paused');
   }, []);
 
+  const openCooking = useCallback(() => {
+    setEmoteWheelOpen(false);
+    setMasteryOpen(false);
+    setTrialTowerOpen(false);
+    setWorkshopOpen(false);
+    setWorldMapOpen(false);
+    setSettingsOpen(false);
+    setMultiplayerOpen(false);
+    setProfileOpen(false);
+    setCookingModalOpen(true);
+    engineRef.current?.setPhase('paused');
+  }, []);
+
   const openTrialTower = useCallback(() => {
     setEmoteWheelOpen(false);
     setMasteryOpen(false);
     setWorkshopOpen(false);
+    setCookingModalOpen(false);
+    setWorldMapOpen(false);
     setTrialTowerOpen(true);
   }, []);
 
   const closeModals = useCallback(() => {
     setWorkshopOpen(false);
+    setCookingModalOpen(false);
     setMasteryOpen(false);
     setTrialTowerOpen(false);
+    setWorldMapOpen(false);
     setSettingsOpen(false);
     setMultiplayerOpen(false);
     setProfileOpen(false);
@@ -503,13 +962,22 @@ function ArchePawApp() {
   const toggleEmoteWheel = useCallback(() => {
     setMasteryOpen(false);
     setTrialTowerOpen(false);
+    setWorldMapOpen(false);
     setEmoteWheelOpen((v) => !v);
   }, []);
 
   const toggleMastery = useCallback(() => {
     setEmoteWheelOpen(false);
     setTrialTowerOpen(false);
+    setWorldMapOpen(false);
     setMasteryOpen((v) => !v);
+  }, []);
+
+  const toggleWorldMap = useCallback(() => {
+    setEmoteWheelOpen(false);
+    setMasteryOpen(false);
+    setTrialTowerOpen(false);
+    setWorldMapOpen((v) => !v);
   }, []);
 
   useEffect(() => {
@@ -517,6 +985,8 @@ function ArchePawApp() {
       !emoteWheelOpen &&
       !masteryOpen &&
       !trialTowerOpen &&
+      !cookingModalOpen &&
+      !worldMapOpen &&
       !settingsOpen &&
       !multiplayerOpen &&
       !profileOpen
@@ -527,17 +997,32 @@ function ArchePawApp() {
       if (e.code === 'Escape') {
         e.stopImmediatePropagation();
         e.preventDefault();
+        const wasCooking = cookingModalOpen;
         setEmoteWheelOpen(false);
         setMasteryOpen(false);
         setTrialTowerOpen(false);
+        setCookingModalOpen(false);
+        setWorldMapOpen(false);
         setSettingsOpen(false);
         setMultiplayerOpen(false);
         setProfileOpen(false);
+        if (wasCooking) {
+          engineRef.current?.setPhase('playing');
+        }
       }
     };
     window.addEventListener('keydown', onKey, true);
     return () => window.removeEventListener('keydown', onKey, true);
-  }, [emoteWheelOpen, masteryOpen, trialTowerOpen, settingsOpen, multiplayerOpen, profileOpen]);
+  }, [
+    emoteWheelOpen,
+    masteryOpen,
+    trialTowerOpen,
+    cookingModalOpen,
+    worldMapOpen,
+    settingsOpen,
+    multiplayerOpen,
+    profileOpen,
+  ]);
 
   useEffect(() => {
     const mountEl = canvasMountRef.current;
@@ -549,10 +1034,12 @@ function ArchePawApp() {
       },
       onFloatingFeedback: pushFeedback,
       onOpenWorkshop: openWorkshop,
+      onOpenCooking: openCooking,
       onOpenTrialTower: openTrialTower,
       onToggleQuestLog: toggleQuestLog,
       onToggleEmoteWheel: toggleEmoteWheel,
       onToggleMastery: toggleMastery,
+      onToggleWorldMap: toggleWorldMap,
     });
     engineRef.current = engine;
 
@@ -569,7 +1056,16 @@ function ArchePawApp() {
       engine.dispose();
       engineRef.current = null;
     };
-  }, [pushFeedback, openWorkshop, openTrialTower, toggleQuestLog, toggleEmoteWheel, toggleMastery]);
+  }, [
+    pushFeedback,
+    openWorkshop,
+    openCooking,
+    openTrialTower,
+    toggleQuestLog,
+    toggleEmoteWheel,
+    toggleMastery,
+    toggleWorldMap,
+  ]);
 
   const handleUpdateSettings = useCallback((next: GameSettings) => {
     setSettings(next);
@@ -579,6 +1075,8 @@ function ArchePawApp() {
 
   const handleReturnToTitle = useCallback(() => {
     setWorkshopOpen(false);
+    setCookingModalOpen(false);
+    setWorldMapOpen(false);
     setSettingsOpen(false);
     setMultiplayerOpen(false);
     setProfileOpen(false);
@@ -590,41 +1088,101 @@ function ArchePawApp() {
     setWorlds(loadWorldList());
   }, []);
 
-  const handleSignInGoogle = useCallback(async () => {
-    if (!isOnline) {
-      showToast('오프라인 상태에서는 Google 로그인을 사용할 수 없습니다.');
-      return;
-    }
-    setAuthBusy(true);
-    try {
-      const user = await signInWithGooglePopup();
-      if (user) {
-        showToast(`${user.displayName || '계정'}으로 Google 로그인되었습니다.`);
+  const handleToggleKeepLoggedIn = useCallback(
+    (next: boolean) => {
+      setKeepLoggedIn(next);
+      saveKeepLoggedIn(next);
+      void setFirebasePersistence(next);
+      if (naverUser && isOnline) {
+        void updateNaverSessionPersistence(next);
       }
-    } catch (err) {
-      const msg =
-        err instanceof Error && err.message.includes('popup-closed')
-          ? 'Google 로그인 창이 닫혔습니다.'
-          : err instanceof Error
-            ? err.message
-            : 'Google 로그인 중 오류가 발생했습니다.';
-      showToast(msg);
-    } finally {
-      setAuthBusy(false);
-    }
-  }, [isOnline, showToast]);
+      persistVerifiedGoogleUids(verifiedGoogleUids, next);
+      showToast(
+        next
+          ? '로그인 유지가 켜졌습니다. 나갔다 와도 로그인 상태가 유지됩니다.'
+          : '로그인 유지가 꺼졌습니다. 창을 닫으면 자동으로 로그아웃됩니다.',
+      );
+    },
+    [naverUser, isOnline, verifiedGoogleUids, persistVerifiedGoogleUids, showToast],
+  );
 
-  const handleSignOutGoogle = useCallback(async () => {
-    setAuthBusy(true);
-    try {
-      await signOutAccount();
-      showToast('로그아웃되었습니다. 로컬 프로필로 계속 플레이할 수 있습니다.');
-    } catch {
-      showToast('로그아웃 처리 중 오류가 발생했습니다.');
-    } finally {
-      setAuthBusy(false);
-    }
-  }, [showToast]);
+  const handleSignInGoogle = useCallback(
+    async (intent: 'login' | 'register' | 'switch' = 'login') => {
+      if (!isOnline) {
+        showToast('오프라인 상태에서는 Google 로그인을 사용할 수 없습니다.');
+        return;
+      }
+      setAuthBusy(true);
+      try {
+        const { user } = await signInWithGooglePopup(intent);
+        if (user) {
+          setLoginSwitchMode(false);
+          setLoginModalOpen(false);
+          showToast(`${user.displayName || user.email || '계정'}으로 Google 로그인되었습니다.`);
+        }
+      } catch (err) {
+        const msg =
+          err instanceof Error && err.message.includes('popup-closed')
+            ? 'Google 로그인 창이 닫혔습니다.'
+            : getFirebaseAuthErrorKorean(err);
+        showToast(msg);
+      } finally {
+        setAuthBusy(false);
+      }
+    },
+    [isOnline, showToast, verifiedGoogleUids],
+  );
+
+  const handleSignOutAll = useCallback(
+    async (options?: { silent?: boolean }) => {
+      setAuthBusy(true);
+      try {
+        const prevUid = firebaseUser?.uid;
+        if (firebaseUser) {
+          await signOutAccount();
+        }
+        if (naverUser) {
+          await signOutNaverAccount().catch(() => {});
+          setNaverUser(null);
+        }
+        if (prevUid) {
+          setVerifiedGoogleUids((prev) => {
+            const next = prev.filter((id) => id !== prevUid);
+            persistVerifiedGoogleUids(next, keepLoggedIn);
+            return next;
+          });
+        }
+        activeAccountKeyRef.current = null;
+        resetAccountScopedState();
+        if (!options?.silent) {
+          showToast('로그아웃되었습니다. 로컬 게스트 프로필로 전환되었습니다.');
+        }
+      } catch {
+        if (!options?.silent) {
+          showToast('로그아웃 처리 중 오류가 발생했습니다.');
+        }
+      } finally {
+        setAuthBusy(false);
+      }
+    },
+    [
+      firebaseUser,
+      naverUser,
+      keepLoggedIn,
+      persistVerifiedGoogleUids,
+      resetAccountScopedState,
+      showToast,
+    ],
+  );
+
+  const handleSwitchAccount = useCallback(() => {
+    setProfileOpen(false);
+    void handleSignOutAll({ silent: true });
+    setLoginModalMode('login');
+    setLoginSwitchMode(true);
+    setLoginModalOpen(true);
+    showToast('이전 계정을 정리했습니다. 새로 로그인할 계정을 선택해 주세요.');
+  }, [handleSignOutAll, showToast]);
 
   const handleSaveProfile = useCallback(
     (next: UserProfile) => {
@@ -633,10 +1191,12 @@ function ArchePawApp() {
       engineRef.current?.setMultiplayerName(next.nickname);
       if (firebaseUser && isOnline) {
         void saveCloudUserProfile(firebaseUser.uid, next);
+      } else if (naverUser && isOnline) {
+        void saveNaverCloudProfile(next);
       }
       showToast('프로필이 저장되었습니다.');
     },
-    [firebaseUser, isOnline, showToast],
+    [firebaseUser, naverUser, isOnline, showToast],
   );
 
   // Minecraft-style Server List: Add Server (saved to list)
@@ -665,12 +1225,14 @@ function ArchePawApp() {
         saveLocalSavedServers(nextList);
         if (firebaseUser && isOnline) {
           void upsertCloudSavedServer(firebaseUser.uid, entry);
+        } else if (naverUser && isOnline) {
+          void upsertNaverSavedServer(entry);
         }
         return nextList;
       });
       showToast(`서버 "${cleanName}" 목록에 저장됨`);
     },
-    [firebaseUser, isOnline, showToast],
+    [firebaseUser, naverUser, isOnline, showToast],
   );
 
   const handleDeleteServer = useCallback(
@@ -682,9 +1244,11 @@ function ArchePawApp() {
       });
       if (firebaseUser && isOnline) {
         void deleteCloudSavedServer(firebaseUser.uid, serverId);
+      } else if (naverUser && isOnline) {
+        void deleteNaverSavedServer(serverId);
       }
     },
-    [firebaseUser, isOnline],
+    [firebaseUser, naverUser, isOnline],
   );
 
   const launchWorldWithLoading = useCallback(
@@ -740,6 +1304,8 @@ function ArchePawApp() {
         saveLocalProfile(nextProf);
         if (firebaseUser && isOnline) {
           void saveCloudUserProfile(firebaseUser.uid, nextProf);
+        } else if (naverUser && isOnline) {
+          void saveNaverCloudProfile(nextProf);
         }
       }
       const record = createWorldRecord({
@@ -752,7 +1318,7 @@ function ArchePawApp() {
       setWorlds(loadWorldList());
       launchWorldWithLoading(record, cleanName);
     },
-    [profile, firebaseUser, isOnline, launchWorldWithLoading],
+    [profile, firebaseUser, naverUser, isOnline, launchWorldWithLoading],
   );
 
   const handleEnterWorld = useCallback(
@@ -764,8 +1330,8 @@ function ArchePawApp() {
 
   const handleDeleteWorld = useCallback(
     (worldId: string) => {
-      deleteWorldEntry(worldId);
-      setWorlds(loadWorldList());
+      const remaining = deleteWorldEntry(worldId);
+      setWorlds(remaining);
       showToast('월드가 삭제되었습니다.');
     },
     [showToast],
@@ -776,29 +1342,55 @@ function ArchePawApp() {
   }, []);
 
   const enterWorldAfterServerConnect = useCallback(
-    (roomCode?: string) => {
+    (roomCode?: string, charCfg?: JoinCharacterConfig) => {
       setMultiplayerOpen(false);
+      const chosenNick = charCfg?.nickname?.trim().slice(0, 20) || profile.nickname;
+      if (charCfg?.nickname && chosenNick !== profile.nickname) {
+        const nextProf: UserProfile = { ...profile, nickname: chosenNick };
+        setProfile(nextProf);
+        saveLocalProfile(nextProf);
+        if (firebaseUser && isOnline) {
+          void saveCloudUserProfile(firebaseUser.uid, nextProf);
+        } else if (naverUser && isOnline) {
+          void saveNaverCloudProfile(nextProf);
+        }
+      }
       if (hud.phase === 'title') {
         const existingWorlds = loadWorldList();
-        const target =
-          existingWorlds[0] ||
-          createWorldRecord({
-            name: '멀티플레이 월드',
-            gameMode: 'survival',
-            playerClass: hud.playerClass,
+        let targetWorld: WorldRecord;
+        if (charCfg?.freshStart || existingWorlds.length === 0) {
+          targetWorld = createWorldRecord({
+            name: roomCode ? `멀티 월드 (${roomCode})` : '멀티플레이 월드',
+            gameMode: charCfg?.gameMode || 'survival',
+            playerClass: charCfg?.playerClass || hud.playerClass,
             isMultiplayer: true,
             roomCode: roomCode || 'main',
           });
-        const mergedTarget: WorldRecord = roomCode
-          ? { ...target, isMultiplayer: true, roomCode }
-          : target;
-        launchWorldWithLoading(mergedTarget, profile.nickname);
+          setWorlds(loadWorldList());
+        } else {
+          targetWorld = {
+            ...existingWorlds[0],
+            playerClass: charCfg?.playerClass || existingWorlds[0].playerClass,
+            gameMode: charCfg?.gameMode || existingWorlds[0].gameMode,
+            isMultiplayer: true,
+            roomCode: roomCode || existingWorlds[0].roomCode || 'main',
+          };
+        }
+        launchWorldWithLoading(targetWorld, chosenNick);
       } else if (hud.phase === 'paused') {
         setWorkshopOpen(false);
         engineRef.current?.setPhase('playing');
       }
     },
-    [hud.phase, hud.playerClass, profile.nickname, launchWorldWithLoading],
+    [
+      hud.phase,
+      hud.playerClass,
+      profile,
+      firebaseUser,
+      naverUser,
+      isOnline,
+      launchWorldWithLoading,
+    ],
   );
 
   const recordPlayHistory = useCallback(
@@ -817,14 +1409,16 @@ function ArchePawApp() {
       });
       if (firebaseUser && isOnline) {
         void addCloudPlayHistory(firebaseUser.uid, entry);
+      } else if (naverUser && isOnline) {
+        void addNaverPlayHistory(entry);
       }
     },
-    [firebaseUser, isOnline],
+    [firebaseUser, naverUser, isOnline],
   );
 
   // Join Saved Server (updates lastPlayedAt + records play history)
   const handleJoinSavedServer = useCallback(
-    (server: SavedServerEntry) => {
+    (server: SavedServerEntry, charCfg?: JoinCharacterConfig) => {
       if (!isOnline) {
         showToast('오프라인 상태에서는 멀티플레이 서버에 접속할 수 없습니다.');
         return;
@@ -840,20 +1434,31 @@ function ArchePawApp() {
       });
       if (firebaseUser && isOnline) {
         void upsertCloudSavedServer(firebaseUser.uid, updated);
+      } else if (naverUser && isOnline) {
+        void upsertNaverSavedServer(updated);
       }
 
+      const nick = charCfg?.nickname?.trim().slice(0, 20) || profile.nickname;
       recordPlayHistory(cleanCode, server.name, false);
-      engineRef.current?.setMultiplayerName(profile.nickname);
+      engineRef.current?.setMultiplayerName(nick);
       engineRef.current?.joinMultiplayerRoom(cleanCode);
-      enterWorldAfterServerConnect(cleanCode);
+      enterWorldAfterServerConnect(cleanCode, charCfg);
       showToast(`"${server.name}" 서버(${cleanCode})에 접속했습니다.`);
     },
-    [isOnline, firebaseUser, profile.nickname, recordPlayHistory, enterWorldAfterServerConnect, showToast],
+    [
+      isOnline,
+      firebaseUser,
+      naverUser,
+      profile.nickname,
+      recordPlayHistory,
+      enterWorldAfterServerConnect,
+      showToast,
+    ],
   );
 
-  // Direct Connect (DOES NOT save to server list — saves ONLY to play history!)
+  // Direct Connect / Friend World Join (DOES NOT save to server list — saves ONLY to play history!)
   const handleDirectConnect = useCallback(
-    (rawCode: string) => {
+    (rawCode: string, charCfg?: JoinCharacterConfig) => {
       if (!isOnline) {
         showToast('오프라인 상태에서는 직접 연결을 사용할 수 없습니다.');
         return;
@@ -861,11 +1466,12 @@ function ArchePawApp() {
       const cleanCode = sanitizeRoomCode(rawCode);
       if (!cleanCode) return;
 
+      const nick = charCfg?.nickname?.trim().slice(0, 20) || profile.nickname;
       recordPlayHistory(cleanCode, '', true);
-      engineRef.current?.setMultiplayerName(profile.nickname);
+      engineRef.current?.setMultiplayerName(nick);
       engineRef.current?.joinMultiplayerRoom(cleanCode);
-      enterWorldAfterServerConnect(cleanCode);
-      showToast(`코드 "${cleanCode}" 직접 연결 완료 (플레이 기록 저장)`);
+      enterWorldAfterServerConnect(cleanCode, charCfg);
+      showToast(`코드 "${cleanCode}" 멀티플레이 월드에 입장했습니다.`);
     },
     [isOnline, profile.nickname, recordPlayHistory, enterWorldAfterServerConnect, showToast],
   );
@@ -879,9 +1485,11 @@ function ArchePawApp() {
       });
       if (firebaseUser && isOnline) {
         void deleteCloudPlayHistoryEntry(firebaseUser.uid, entryId);
+      } else if (naverUser && isOnline) {
+        void deleteNaverPlayHistoryEntry(entryId);
       }
     },
-    [firebaseUser, isOnline],
+    [firebaseUser, naverUser, isOnline],
   );
 
   const handlePreviewClass = useCallback((classId: PlayerClassId) => {
@@ -918,6 +1526,8 @@ function ArchePawApp() {
     setMasteryOpen(false);
     setTrialTowerOpen(false);
     setWorkshopOpen(false);
+    setCookingModalOpen(false);
+    setWorldMapOpen(false);
     setSettingsOpen(false);
     setMultiplayerOpen(false);
     setProfileOpen(false);
@@ -932,12 +1542,44 @@ function ArchePawApp() {
     engineRef.current?.exitTrialTower(false);
   }, []);
 
-  const handleCastSkill = useCallback((skillId: WarriorSkillId) => {
+  const handleCastSkill = useCallback((skillId: AnySkillId) => {
     engineRef.current?.castWarriorSkill(skillId);
   }, []);
 
-  const handleUpgradeSkill = useCallback((skillId: WarriorSkillId) => {
+  const handleTriggerSkillSlot = useCallback((slotIndex: number) => {
+    engineRef.current?.activateSkillSlot(slotIndex);
+  }, []);
+
+  const handleDismissSummon = useCallback((index?: number) => {
+    engineRef.current?.dismissSummon(index);
+  }, []);
+
+  const handlePromoteClass = useCallback(() => {
+    engineRef.current?.promoteClass();
+  }, []);
+
+  const handleChangeClass = useCallback((classId: PlayerClassId) => {
+    engineRef.current?.changeClass(classId);
+  }, []);
+
+  const handleUpgradeSkill = useCallback((skillId: AnySkillId) => {
     engineRef.current?.upgradeWarriorSkill(skillId);
+  }, []);
+
+  const handleEquipSkillSlot = useCallback((slotIndex: number, skillId: AnySkillId) => {
+    engineRef.current?.setEquippedSkillSlot(slotIndex, skillId);
+  }, []);
+
+  const handleEquipJewel = useCallback((socketIndex: number, jewelId: JewelId) => {
+    engineRef.current?.equipJewelSocket(socketIndex, jewelId);
+  }, []);
+
+  const handleUnequipJewel = useCallback((socketIndex: number) => {
+    engineRef.current?.unequipJewelSocket(socketIndex);
+  }, []);
+
+  const handleExitWaterfallCavern = useCallback(() => {
+    engineRef.current?.exitWaterfallCavern(false);
   }, []);
 
   const handleTriggerEmote = useCallback((id: EmoteId) => {
@@ -1006,6 +1648,10 @@ function ArchePawApp() {
 
   const handleCycleCameraMode = useCallback(() => {
     engineRef.current?.cycleCameraMode();
+  }, []);
+
+  const handleToggleCameraLock = useCallback(() => {
+    engineRef.current?.toggleCameraLock();
   }, []);
 
   const handleToggleFullscreen = useCallback(() => {
@@ -1116,9 +1762,11 @@ function ArchePawApp() {
       saveLocalProfile(nextProf);
       if (firebaseUser && isOnline) {
         void saveCloudUserProfile(firebaseUser.uid, nextProf);
+      } else if (naverUser && isOnline) {
+        void saveNaverCloudProfile(nextProf);
       }
     },
-    [profile, firebaseUser, isOnline],
+    [profile, firebaseUser, naverUser, isOnline],
   );
 
   const handleJoinRoom = useCallback((roomId: string) => {
@@ -1126,7 +1774,12 @@ function ArchePawApp() {
   }, []);
 
   const handleToggleMobileTouch = useCallback(() => {
+    manualTouchOverrideRef.current = true;
     setMobileTouchEnabled((v) => !v);
+  }, []);
+
+  const handlePlaceMapPing = useCallback((kind: MapPingKind, x?: number, z?: number) => {
+    engineRef.current?.placeMapPing(kind, x, z);
   }, []);
 
   const handleMobileMoveInput = useCallback((right: number, forward: number, sprint: boolean) => {
@@ -1135,6 +1788,10 @@ function ArchePawApp() {
 
   const handleMobileJump = useCallback(() => {
     engineRef.current?.triggerMobileJump();
+  }, []);
+
+  const handleMobileFlyDir = useCallback((dir: -1 | 0 | 1) => {
+    engineRef.current?.setMobileFlyDir(dir);
   }, []);
 
   const handleMobileAction = useCallback(() => {
@@ -1177,21 +1834,209 @@ function ArchePawApp() {
     return Boolean(engineRef.current?.importSaveJson(jsonText));
   }, []);
 
+  const nextWorldTier = hud.worldTier < WORLD_TIERS.length ? WORLD_TIERS[hud.worldTier] : null;
+  const canExpandWorld =
+    Boolean(nextWorldTier) &&
+    hud.inventory.wood >= nextWorldTier!.unlockCost.wood &&
+    hud.inventory.stone >= nextWorldTier!.unlockCost.stone &&
+    hud.inventory.iron >= nextWorldTier!.unlockCost.iron &&
+    hud.inventory.crystal >= nextWorldTier!.unlockCost.crystal;
+
+  const isGoogleAccount = Boolean(
+    firebaseUser?.providerData.some((p) => p.providerId === 'google.com'),
+  );
+
+  const needsEmailVerification = Boolean(
+    firebaseUser &&
+      isOnline &&
+      firebaseUser.email &&
+      !firebaseUser.emailVerified &&
+      !verifiedGoogleUids.includes(firebaseUser.uid),
+  );
+
+  useEffect(() => {
+    if (needsEmailVerification && loginModalOpen) {
+      setLoginModalOpen(false);
+    }
+  }, [needsEmailVerification, loginModalOpen]);
+
+  const handleMarkEmailVerified = useCallback(() => {
+    if (!firebaseUser) return;
+    setVerifiedGoogleUids((prev) => {
+      if (prev.includes(firebaseUser.uid)) return prev;
+      const next = [...prev, firebaseUser.uid];
+      persistVerifiedGoogleUids(next, keepLoggedIn);
+      return next;
+    });
+    showToast('이메일 본인 보안 인증이 완료되었습니다!');
+  }, [firebaseUser, keepLoggedIn, persistVerifiedGoogleUids, showToast]);
+
+  const handleCookRecipe = useCallback((recipeId: CookingRecipeId) => {
+    engineRef.current?.cookRecipe(recipeId);
+  }, []);
+
+  const handlePlantFarmSeed = useCallback((tileId: string, seedId: SeedId) => {
+    engineRef.current?.plantSeedOnFarm(tileId, seedId);
+  }, []);
+
+  const handleWaterFarmTile = useCallback((tileId: string) => {
+    engineRef.current?.waterFarmTile(tileId);
+  }, []);
+
+  const handleHarvestFarmTile = useCallback((tileId: string) => {
+    engineRef.current?.harvestFarmTile(tileId);
+  }, []);
+
+  const getFirebaseIdToken = useCallback(async (): Promise<string | null> => {
+    if (!firebaseUser) return null;
+    try {
+      return await firebaseUser.getIdToken();
+    } catch {
+      return null;
+    }
+  }, [firebaseUser]);
+
+  const isInquiryAdmin = Boolean(
+    (firebaseUser?.email?.toLowerCase() === 'monejo@naver.com' &&
+      (firebaseUser.emailVerified || isGoogleAccount)) ||
+      naverUser?.email?.toLowerCase() === 'monejo@naver.com',
+  );
+
+  const openInquiryWithMode = useCallback(
+    (mode: 'compose' | 'inbox') => {
+      setInquiryMode(mode === 'inbox' && isInquiryAdmin ? 'inbox' : 'compose');
+      setInquiryOpen(true);
+    },
+    [isInquiryAdmin],
+  );
+
+  // Refresh unread inquiry badge count when monejo@naver.com signs in or opens Profile
+  useEffect(() => {
+    if (!isOnline || !isInquiryAdmin) {
+      setUnreadInquiryCount(0);
+      return;
+    }
+    let cancelled = false;
+    const checkAccess = async () => {
+      try {
+        const headers: Record<string, string> = {};
+        const token = await getFirebaseIdToken();
+        if (token) headers.Authorization = `Bearer ${token}`;
+        const res = await fetch(apiUrl('/api/inquiries/access'), {
+          method: 'GET',
+          credentials: 'same-origin',
+          headers,
+        });
+        if (!res.ok) return;
+        const data = (await res.json()) as { allowed?: boolean; unreadCount?: number };
+        if (!cancelled && data.allowed) {
+          setUnreadInquiryCount(Number(data.unreadCount || 0));
+        }
+      } catch {
+        // ignore transient errors
+      }
+    };
+    void checkAccess();
+    return () => {
+      cancelled = true;
+    };
+  }, [isOnline, isInquiryAdmin, profileOpen, getFirebaseIdToken]);
+
+  // Live friend presence & multiplayer room broadcast heartbeat
+  useEffect(() => {
+    if (!isOnline) return;
+    let cancelled = false;
+    const sendHeartbeat = async () => {
+      if (cancelled) return;
+      try {
+        const headers: Record<string, string> = {
+          'Content-Type': 'application/json',
+          'X-Requested-With': 'XMLHttpRequest',
+          'X-Guest-Friend-Key': getOrCreateGuestFriendKey(),
+        };
+        const token = await getFirebaseIdToken();
+        if (token) headers.Authorization = `Bearer ${token}`;
+        const isJoinable =
+          hud.phase !== 'title' &&
+          Boolean(hud.multiplayer.roomId) &&
+          (hud.multiplayer.connected || hud.multiplayer.roomId !== 'main');
+        await fetch(apiUrl('/api/friends/heartbeat'), {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers,
+          body: JSON.stringify({
+            nickname: profile.nickname,
+            avatarData:
+              profile.avatarKind === 'google' || profile.avatarKind === 'naver'
+                ? profile.avatarData
+                : undefined,
+            currentRoomId: isJoinable ? hud.multiplayer.roomId : null,
+            currentWorldName: isJoinable ? hud.worldName : null,
+            currentGameMode: isJoinable ? hud.gameMode : null,
+            isMultiplayerJoinable: isJoinable,
+          }),
+        });
+      } catch {
+        // ignore offline / transient network errors
+      }
+    };
+    void sendHeartbeat();
+    const timer = window.setInterval(() => {
+      void sendHeartbeat();
+    }, 18000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [
+    isOnline,
+    profile.nickname,
+    profile.avatarKind,
+    profile.avatarData,
+    hud.phase,
+    hud.multiplayer.connected,
+    hud.multiplayer.roomId,
+    hud.worldName,
+    hud.gameMode,
+    firebaseUser?.uid,
+    naverUser?.uid,
+    getFirebaseIdToken,
+  ]);
+
+  const archiTalk = useArchiTalk({
+    isAuthenticated: Boolean(firebaseUser || naverUser),
+    isOnline,
+    firebaseUid: firebaseUser?.uid ?? null,
+    getFirebaseIdToken,
+    onToast: showToast,
+  });
+  archiTalkRefreshRef.current = archiTalk.refreshBootstrap;
+
   const anyOverlayOpen =
     masteryOpen ||
     trialTowerOpen ||
     workshopOpen ||
+    cookingModalOpen ||
+    worldMapOpen ||
     settingsOpen ||
     multiplayerOpen ||
-    profileOpen;
+    profileOpen ||
+    inquiryOpen ||
+    archiTalk.windowMode === 'maximized';
+
+  useEffect(() => {
+    if (anyOverlayOpen || questLogOpen || emoteWheelOpen || hud.phase !== 'playing') {
+      engineRef.current?.setCameraLocked(false, true);
+    }
+  }, [anyOverlayOpen, questLogOpen, emoteWheelOpen, hud.phase]);
 
   return (
-    <main className="relative w-full h-[100dvh] overflow-hidden bg-[#12161c]">
+    <main className="relative w-full h-[100dvh] overflow-hidden bg-[#12161c] touch-none-game">
       <div ref={canvasMountRef} className="absolute inset-0 w-full h-full" />
 
       {noticeToast && (
         <div
-          className="fixed left-1/2 -translate-x-1/2 z-[60] px-4 py-2 rounded-xl bg-[#101722]/96 border border-[#facc15]/45 text-xs font-semibold text-[#f8f5ec] shadow-2xl pointer-events-none whitespace-nowrap max-w-[92vw] truncate"
+          className="fixed left-1/2 -translate-x-1/2 z-[60] px-4 py-2 rounded-xl bg-[#101722]/96 border border-[#facc15]/45 text-xs font-semibold text-[#f8f5ec] shadow-2xl pointer-events-none whitespace-nowrap max-w-[92vw] truncate animate-ui-toast"
           style={{ top: 'max(14px, env(safe-area-inset-top, 0px))' }}
         >
           {noticeToast}
@@ -1213,6 +2058,7 @@ function ArchePawApp() {
           selectedClass={hud.playerClass}
           isOnline={isOnline}
           firebaseUser={firebaseUser}
+          isAuthenticated={Boolean(firebaseUser || naverUser)}
           authBusy={authBusy}
           profile={profile}
           onPreviewClass={handlePreviewClass}
@@ -1223,9 +2069,12 @@ function ArchePawApp() {
           onOpenMultiplayer={() => setMultiplayerOpen(true)}
           onOpenSettings={() => setSettingsOpen(true)}
           onOpenProfile={() => setProfileOpen(true)}
-          onSignInGoogle={() => {
-            void handleSignInGoogle();
-          }}
+          onOpenLogin={openLoginWithMode}
+          onOpenInquiry={() => openInquiryWithMode('compose')}
+          archiTalkAdded={archiTalk.archiTalkAdded}
+          archiTalkUnreadCount={archiTalk.totalUnreadCount}
+          archiTalkHasActiveCall={Boolean(archiTalk.activeCall)}
+          onOpenArchiTalk={() => archiTalk.openFromServerMenu()}
         />
       )}
 
@@ -1237,99 +2086,137 @@ function ArchePawApp() {
         />
       )}
 
-      {hud.phase !== 'title' && !hud.webglError && (
-        <GameHud
-          hud={hud}
-          feedbacks={feedbacks}
-          muted={muted}
-          questLogOpen={questLogOpen}
-          emoteWheelOpen={emoteWheelOpen}
-          masteryOpen={masteryOpen}
-          onToggleQuestLog={toggleQuestLog}
-          onToggleEmoteWheel={toggleEmoteWheel}
-          onToggleMastery={toggleMastery}
-          onCastSkill={handleCastSkill}
-          onTriggerEmote={handleTriggerEmote}
-          onCancelEmote={handleCancelEmote}
-          onClaimQuest={handleClaimQuest}
-          onClaimDailyQuest={handleClaimDailyQuest}
-          onClaimDailyAllClear={handleClaimDailyAllClear}
-          onToggleBgm={handleToggleBgm}
-          onToggleMute={handleToggleMute}
-          onPause={handlePause}
-          onInteract={() => engineRef.current?.triggerPrimaryInteract()}
-          onActivateHotbarSlot={handleActivateHotbarSlot}
-          onSetHotbarSlot={handleSetHotbarSlot}
-          onToggleAutoEquip={handleToggleAutoEquip}
-          onOpenWorkshop={openWorkshop}
-          onSetTimePreset={handleSetTimePreset}
-          onSetTimeOfDay={handleSetTimeOfDay}
-          onToggleTimePaused={handleToggleTimePaused}
-          onSetWeather={handleSetWeather}
-          onToggleAutoWeather={handleToggleAutoWeather}
-          onToggleHousing={handleToggleHousing}
-          onExitHousing={handleExitHousing}
-          onSelectBlueprint={handleSelectBlueprint}
-          onSelectHousingMaterial={handleSelectHousingMaterial}
-          onSelectHousingColor={handleSelectHousingColor}
-          onPaintConnectedStructure={handlePaintConnectedStructure}
-          onToggleDoor={handleToggleDoor}
-          onEnterHousingEdit={handleEnterHousingEdit}
-          onRotateHousing={handleRotateHousing}
-          onSwapTileKind={handleSwapTileKind}
-          onConfirmHousing={handleConfirmHousing}
-          onStartMovingHouse={handleStartMovingHouse}
-          onCancelMovingHouse={handleCancelMovingHouse}
-          onDemolishHouse={handleDemolishHouse}
-          onSetHousingStage={handleSetHousingStage}
-          onClaimLandPlot={handleClaimLandPlot}
-          onToggleGridSnap={handleToggleGridSnap}
-          onToggleFreeRotate={handleToggleFreeRotate}
-          onAdjustHousingHeight={handleAdjustHousingHeight}
-          onResetHousingHeight={handleResetHousingHeight}
-          onDuplicateHouse={handleDuplicateHouse}
-          onRepairHouse={handleRepairHouse}
-          onGetShareUrl={handleGetShareUrl}
-          onSetPlayerName={handleSetPlayerName}
-          onJoinRoom={handleJoinRoom}
-          mobileTouchEnabled={mobileTouchEnabled}
-          onToggleMobileTouch={handleToggleMobileTouch}
-          onSaveGame={handleSaveGame}
-          onOpenTrialTower={openTrialTower}
-          onStartTrialFloor={handleStartTrialFloor}
-          onExitTrialTower={handleExitTrialTower}
-          isOnline={isOnline}
-          showFps={settings.showFps}
-          mobileUiScale={settings.mobileUiScale}
-          profileAvatarUrl={profile.avatarData}
-          profileAvatarKind={profile.avatarKind}
-          onOpenSettings={() => setSettingsOpen(true)}
-          onOpenMultiplayer={() => setMultiplayerOpen(true)}
-          onOpenProfile={() => setProfileOpen(true)}
-          onEatFood={handleEatFood}
-          onSelectFood={handleSelectFood}
-          onCycleCameraMode={handleCycleCameraMode}
-          onToggleFullscreen={handleToggleFullscreen}
-        />
-      )}
+      {(() => {
+        const uiScale = Math.max(0.7, Math.min(1.3, settings.uiScale ?? 1));
+        const isDefaultScale = Math.abs(uiScale - 1) < 0.005;
+        return (
+          <div
+            className="fixed top-0 left-0 z-10 pointer-events-none"
+            style={
+              isDefaultScale
+                ? { width: '100%', height: '100%' }
+                : {
+                    width: `${100 / uiScale}%`,
+                    height: `${100 / uiScale}%`,
+                    transform: `scale(${uiScale})`,
+                    transformOrigin: 'top left',
+                  }
+            }
+          >
+            {hud.phase !== 'title' && !hud.webglError && (
+              <GameHud
+                hud={hud}
+                feedbacks={feedbacks}
+                muted={muted}
+                questLogOpen={questLogOpen}
+                emoteWheelOpen={emoteWheelOpen}
+                masteryOpen={masteryOpen}
+                onToggleQuestLog={toggleQuestLog}
+                onToggleEmoteWheel={toggleEmoteWheel}
+                onToggleMastery={toggleMastery}
+                onCastSkill={handleCastSkill}
+                onTriggerSkillSlot={handleTriggerSkillSlot}
+                onDismissSummon={handleDismissSummon}
+                onTriggerEmote={handleTriggerEmote}
+                onCancelEmote={handleCancelEmote}
+                onClaimQuest={handleClaimQuest}
+                onClaimDailyQuest={handleClaimDailyQuest}
+                onClaimDailyAllClear={handleClaimDailyAllClear}
+                onToggleBgm={handleToggleBgm}
+                onPause={handlePause}
+                onInteract={() => engineRef.current?.triggerPrimaryInteract()}
+                onActivateHotbarSlot={handleActivateHotbarSlot}
+                onSetHotbarSlot={handleSetHotbarSlot}
+                onToggleAutoEquip={handleToggleAutoEquip}
+                onOpenWorkshop={openWorkshop}
+                onSetTimePreset={handleSetTimePreset}
+                onSetTimeOfDay={handleSetTimeOfDay}
+                onToggleTimePaused={handleToggleTimePaused}
+                onSetWeather={handleSetWeather}
+                onToggleAutoWeather={handleToggleAutoWeather}
+                onToggleHousing={handleToggleHousing}
+                onExitHousing={handleExitHousing}
+                onSelectBlueprint={handleSelectBlueprint}
+                onSelectHousingMaterial={handleSelectHousingMaterial}
+                onSelectHousingColor={handleSelectHousingColor}
+                onPaintConnectedStructure={handlePaintConnectedStructure}
+                onToggleDoor={handleToggleDoor}
+                onEnterHousingEdit={handleEnterHousingEdit}
+                onRotateHousing={handleRotateHousing}
+                onSwapTileKind={handleSwapTileKind}
+                onConfirmHousing={handleConfirmHousing}
+                onStartMovingHouse={handleStartMovingHouse}
+                onCancelMovingHouse={handleCancelMovingHouse}
+                onDemolishHouse={handleDemolishHouse}
+                onSetHousingStage={handleSetHousingStage}
+                onClaimLandPlot={handleClaimLandPlot}
+                onToggleGridSnap={handleToggleGridSnap}
+                onToggleFreeRotate={handleToggleFreeRotate}
+                onAdjustHousingHeight={handleAdjustHousingHeight}
+                onResetHousingHeight={handleResetHousingHeight}
+                onDuplicateHouse={handleDuplicateHouse}
+                onRepairHouse={handleRepairHouse}
+                onSetPlayerName={handleSetPlayerName}
+                onJoinRoom={handleJoinRoom}
+                mobileTouchEnabled={mobileTouchEnabled}
+                minimapOpen={minimapOpen}
+                onSaveGame={handleSaveGame}
+                onOpenTrialTower={openTrialTower}
+                onStartTrialFloor={handleStartTrialFloor}
+                onExitTrialTower={handleExitTrialTower}
+                onExitWaterfallCavern={handleExitWaterfallCavern}
+                showFps={settings.showFps}
+                mobileUiScale={settings.mobileUiScale}
+                profileAvatarUrl={profile.avatarData}
+                profileAvatarKind={profile.avatarKind}
+                onOpenSettings={() => setSettingsOpen(true)}
+                onOpenProfile={() => setProfileOpen(true)}
+                onEatFood={handleEatFood}
+                onSelectFood={handleSelectFood}
+                onToggleFullscreen={handleToggleFullscreen}
+                onToggleCameraLock={handleToggleCameraLock}
+                worldMapOpen={worldMapOpen}
+                onToggleWorldMap={toggleWorldMap}
+                onPlaceMapPing={handlePlaceMapPing}
+                onPlantFarmSeed={handlePlantFarmSeed}
+                onWaterFarmTile={handleWaterFarmTile}
+                onHarvestFarmTile={handleHarvestFarmTile}
+                onOpenMultiplayer={() => setMultiplayerOpen(true)}
+                archiTalkAdded={archiTalk.archiTalkAdded}
+                archiTalkUnreadCount={archiTalk.totalUnreadCount}
+                archiTalkHasActiveCall={Boolean(archiTalk.activeCall)}
+                onOpenArchiTalk={() => archiTalk.openFromServerMenu()}
+                onDockCollapsedChange={setMobileDockCollapsed}
+              />
+            )}
 
-      {hud.phase === 'playing' &&
-        mobileTouchEnabled &&
-        !hud.webglError &&
-        !anyOverlayOpen && (
-          <MobileControls
-            hud={hud}
-            uiScale={settings.mobileUiScale}
-            onMoveInput={handleMobileMoveInput}
-            onJump={handleMobileJump}
-            onAction={handleMobileAction}
-            onCastSkill={handleCastSkill}
-            onToggleHousing={handleToggleHousing}
-            onConfirmHousing={handleConfirmHousing}
-            onRotateHousing={() => handleRotateHousing(1)}
-            onExitHousing={handleExitHousing}
-          />
-        )}
+            {hud.phase === 'playing' &&
+              mobileTouchEnabled &&
+              !hud.webglError &&
+              !anyOverlayOpen && (
+                <MobileControls
+                  hud={hud}
+                  uiScale={settings.mobileUiScale}
+                  dockCollapsed={mobileDockCollapsed}
+                  onMoveInput={handleMobileMoveInput}
+                  onJump={handleMobileJump}
+                  onFlyDirChange={handleMobileFlyDir}
+                  onAction={handleMobileAction}
+                  onCastSkill={handleCastSkill}
+                  onTriggerSkillSlot={handleTriggerSkillSlot}
+                  onToggleHousing={handleToggleHousing}
+                  onConfirmHousing={handleConfirmHousing}
+                  onRotateHousing={() => handleRotateHousing(1)}
+                  onExitHousing={handleExitHousing}
+                />
+              )}
+          </div>
+        );
+      })()}
+
+      {hud.phase === 'playing' && !hud.webglError && (
+        <WaveDropIntroOverlay event={hud.waveDropIntroEvent} />
+      )}
 
       {/* Categorized Settings & Performance Optimization Modal */}
       <SettingsModal
@@ -1346,20 +2233,52 @@ function ArchePawApp() {
         autoEquipTool={hud.autoEquipTool}
         onToggleAutoEquip={handleToggleAutoEquip}
         isInGame={hud.phase !== 'title'}
+        isOnline={isOnline}
+        multiplayerInfo={{
+          roomId: hud.multiplayer.roomId,
+          onlineCount: hud.multiplayer.onlineCount,
+          connected: hud.multiplayer.connected,
+        }}
+        onOpenMultiplayer={() => {
+          setSettingsOpen(false);
+          setMultiplayerOpen(true);
+        }}
+        onOpenArchiTalk={() => {
+          setSettingsOpen(false);
+          archiTalk.openFromServerMenu();
+        }}
+        onOpenAdminDashboard={() => {
+          setSettingsOpen(false);
+          setAdminDashboardOpen(true);
+        }}
+        onGetShareUrl={handleGetShareUrl}
+        cameraMode={hud.cameraMode}
+        onCycleCameraMode={handleCycleCameraMode}
+        minimapOpen={minimapOpen}
+        onToggleMinimap={() => setMinimapOpen((v) => !v)}
+        canExpandWorld={canExpandWorld}
+        onOpenWorldExpand={() => {
+          setSettingsOpen(false);
+          openWorkshop('expand');
+        }}
         saveSummary={hud.saveSummary}
         onSaveGame={handleSaveGame}
         onExportSave={handleExportSaveRaw}
         onImportSave={handleImportSave}
         onResetSave={handleResetWorld}
         onReturnToTitle={handleReturnToTitle}
+        onOpenInquiry={() => openInquiryWithMode('compose')}
         currentFps={hud.fps}
       />
 
-      {/* Minecraft-style Multiplayer Server List, Direct Connect & Play History Modal */}
+      {/* Minecraft-style Multiplayer Server List, Friends, Direct Connect & Play History Modal */}
       <MultiplayerModal
         open={multiplayerOpen}
         onClose={() => setMultiplayerOpen(false)}
         isOnline={isOnline}
+        isInGame={hud.phase !== 'title'}
+        selectedClass={hud.playerClass}
+        onPreviewClass={handlePreviewClass}
         currentRoomId={hud.multiplayer.roomId}
         savedServers={savedServers}
         playHistory={playHistory}
@@ -1368,22 +2287,119 @@ function ArchePawApp() {
         onJoinSavedServer={handleJoinSavedServer}
         onDirectConnect={handleDirectConnect}
         onDeleteHistoryEntry={handleDeleteHistoryEntry}
+        playerNickname={profile.nickname}
+        playerAvatarData={
+          profile.avatarKind === 'google' || profile.avatarKind === 'naver'
+            ? profile.avatarData
+            : null
+        }
+        firebaseUid={firebaseUser?.uid ?? null}
+        naverUid={naverUser?.uid ?? null}
+        getFirebaseIdToken={getFirebaseIdToken}
+        archiTalkAdded={archiTalk.archiTalkAdded}
+        archiTalkUnreadCount={archiTalk.totalUnreadCount}
+        archiTalkHasActiveCall={Boolean(archiTalk.activeCall)}
+        onOpenArchiTalk={() => archiTalk.openFromServerMenu()}
+        onOpenArchiTalkChat={(friendKey) => archiTalk.openConversationWith(friendKey)}
+        onStartArchiTalkCall={(friendKey) => {
+          archiTalk.openConversationWith(friendKey);
+          void archiTalk.startCall(friendKey);
+        }}
+        onFriendsUpdated={() => void archiTalk.refreshBootstrap()}
       />
 
-      {/* Top-Left Account & Profile Customization Modal */}
+      {/* Security Gateway Modal (Pre-verification screen - shows on initial launch) */}
+      <SecurityGatewayModal
+        open={!securityVerified}
+        signedInEmail={
+          firebaseUser?.email ||
+          firebaseUser?.displayName ||
+          (naverUser ? naverUser.nickname || naverUser.email || '네이버 회원' : null)
+        }
+        onVerified={handleSecurityVerified}
+        onOpenLogin={openLoginWithMode}
+      />
+
+      {/* Center Login & Signup Modal */}
+      <LoginModal
+        open={loginModalOpen}
+        initialMode={loginModalMode}
+        switchMode={loginSwitchMode}
+        onClose={() => {
+          setLoginModalOpen(false);
+          setLoginSwitchMode(false);
+        }}
+        isOnline={isOnline}
+        firebaseUser={firebaseUser}
+        naverUser={naverUser}
+        keepLoggedIn={keepLoggedIn}
+        onToggleKeepLoggedIn={handleToggleKeepLoggedIn}
+        onSignInGoogle={(intent) => {
+          void handleSignInGoogle(intent);
+        }}
+        onNaverAuthenticated={handleNaverAuthenticated}
+        onSwitchAccount={handleSwitchAccount}
+        onSignOut={() => {
+          void handleSignOutAll();
+        }}
+        onShowToast={showToast}
+      />
+
+      {/* Admin Security Dashboard */}
+      <AdminSecurityDashboard
+        open={adminDashboardOpen}
+        onClose={() => setAdminDashboardOpen(false)}
+        hud={hud}
+      />
+
+      {/* Top-Left Account, Profile Customization & Statistics Modal */}
       <ProfileModal
         open={profileOpen}
         onClose={() => setProfileOpen(false)}
         isOnline={isOnline}
         firebaseUser={firebaseUser}
+        naverUser={naverUser}
         authBusy={authBusy}
+        keepLoggedIn={keepLoggedIn}
+        onToggleKeepLoggedIn={handleToggleKeepLoggedIn}
         profile={profile}
         onSaveProfile={handleSaveProfile}
-        onSignInGoogle={() => {
-          void handleSignInGoogle();
+        onOpenLogin={openLoginWithMode}
+        onSwitchAccount={handleSwitchAccount}
+        onSignOut={() => {
+          void handleSignOutAll();
         }}
-        onSignOutGoogle={() => {
-          void handleSignOutGoogle();
+        isInquiryAdmin={isInquiryAdmin}
+        unreadInquiryCount={unreadInquiryCount}
+        onOpenInquiry={openInquiryWithMode}
+        playerStats={hud.playerStats}
+      />
+
+      {/* 1:1 Inquiry Composer & Admin Inbox Modal (monejo@naver.com) */}
+      <InquiryModal
+        open={inquiryOpen}
+        initialMode={inquiryMode}
+        onClose={() => setInquiryOpen(false)}
+        defaultNickname={profile.nickname}
+        defaultEmail={firebaseUser?.email || naverUser?.email || ''}
+        isInquiryAdmin={isInquiryAdmin}
+        getFirebaseIdToken={getFirebaseIdToken}
+        onUnreadCountChange={setUnreadInquiryCount}
+      />
+
+      {/* Universal Email Security Verification Modal (Google & Any Email Account) */}
+      <EmailVerificationModal
+        open={needsEmailVerification}
+        email={firebaseUser?.email || ''}
+        isGoogleAccount={isGoogleAccount}
+        isFirebaseEmailVerified={Boolean(firebaseUser?.emailVerified)}
+        authBusy={authBusy}
+        onVerified={() => handleMarkEmailVerified()}
+        onReauthGoogle={() => {
+          void handleSignInGoogle('switch');
+        }}
+        onCancelAndSignOut={() => {
+          void handleSignOutAll();
         }}
       />
 
@@ -1393,6 +2409,9 @@ function ArchePawApp() {
             hud={hud}
             onClose={() => setMasteryOpen(false)}
             onUpgradeSkill={handleUpgradeSkill}
+            onEquipSkillSlot={handleEquipSkillSlot}
+            onPromoteClass={handlePromoteClass}
+            onChangeClass={handleChangeClass}
           />
         )}
 
@@ -1405,8 +2424,27 @@ function ArchePawApp() {
           />
         )}
 
+        {cookingModalOpen && !hud.webglError && (
+          <CookingModal
+            hud={hud}
+            onClose={closeModals}
+            onCookRecipe={handleCookRecipe}
+            onEatFood={handleEatFood}
+          />
+        )}
+
+        {worldMapOpen && hud.phase === 'playing' && !hud.webglError && (
+          <WorldMapModal
+            open={worldMapOpen}
+            hud={hud}
+            onClose={() => setWorldMapOpen(false)}
+            onPlaceMapPing={handlePlaceMapPing}
+          />
+        )}
+
         {hud.phase === 'paused' &&
           !hud.webglError &&
+          !cookingModalOpen &&
           !settingsOpen &&
           !multiplayerOpen &&
           !profileOpen && (
@@ -1437,9 +2475,115 @@ function ArchePawApp() {
               onOpenSettings={() => setSettingsOpen(true)}
               onOpenMultiplayer={() => setMultiplayerOpen(true)}
               onReturnToTitle={handleReturnToTitle}
+              onEquipJewel={handleEquipJewel}
+              onUnequipJewel={handleUnequipJewel}
+              onStartPlaceInventoryHousing={(kind) => {
+                setWorkshopOpen(false);
+                engineRef.current?.startInventoryHousingPlacement(kind);
+              }}
             />
           )}
       </Suspense>
+      {/* ArchiTalk Messenger & Discord-style Voice Call Windows (persist across all game views) */}
+      <ArchiTalkWorkspace
+        isAuthenticated={Boolean(firebaseUser || naverUser)}
+        isOnline={isOnline}
+        theme={archiTalk.theme}
+        onChangeTheme={archiTalk.setTheme}
+        windowMode={archiTalk.windowMode}
+        onChangeWindowMode={archiTalk.setWindowMode}
+        rect={archiTalk.chatRect}
+        onChangeRect={archiTalk.setChatRect}
+        me={archiTalk.me}
+        livekitConfigured={archiTalk.livekitConfigured}
+        wsConnected={archiTalk.wsConnected}
+        conversations={archiTalk.conversations}
+        incomingFriendRequests={archiTalk.incomingFriendRequests}
+        activeFriendKey={archiTalk.activeFriendKey}
+        onSelectFriend={archiTalk.selectFriend}
+        messagesByFriend={archiTalk.messagesByFriend}
+        hasMoreByFriend={archiTalk.hasMoreByFriend}
+        loadingMessagesKey={archiTalk.loadingMessagesKey}
+        typingByFriend={archiTalk.typingByFriend}
+        totalUnreadCount={archiTalk.totalUnreadCount}
+        activeCall={archiTalk.activeCall}
+        voicePhase={archiTalk.voicePhase}
+        callElapsedSec={archiTalk.callElapsedSec}
+        onSendMessage={archiTalk.sendMessage}
+        onSendTyping={archiTalk.sendTyping}
+        onLoadOlderMessages={archiTalk.loadOlderMessages}
+        onStartCall={(friendKey) => void archiTalk.startCall(friendKey)}
+        onRespondFriendRequest={(req, action) => void archiTalk.respondFriendRequest(req, action)}
+        onOpenFriendsManager={() => setMultiplayerOpen(true)}
+        onOpenLogin={() => openLoginWithMode('login')}
+        onJoinFriendWorld={(roomId, label) => {
+          handleDirectConnect(roomId);
+          showToast(`${label}로 입장합니다.`);
+        }}
+        onDeleteMessage={(friendKey, messageId) => void archiTalk.deleteMessage(friendKey, messageId)}
+      />
+
+      {/* Bottom Call Ticker when voice call is active and call window is minimized/closed */}
+      {archiTalk.activeCall && archiTalk.voicePhase !== 'idle' && (archiTalk.windowMode === 'minimized' || archiTalk.windowMode === 'closed') && (
+        <div className="fixed bottom-14 left-1/2 -translate-x-1/2 z-[60] flex items-center gap-3 px-4 py-2 rounded-2xl bg-[#0f172a]/95 border border-emerald-500/60 text-white shadow-2xl backdrop-blur-md pointer-events-auto">
+          <div className="w-2.5 h-2.5 rounded-full bg-emerald-400 animate-ping" />
+          <span className="text-xs font-bold text-emerald-300">📞 통화 중</span>
+          <span className="text-xs font-semibold text-slate-200">
+            {archiTalk.activeCall.callerKey === archiTalk.me?.playerKey
+              ? archiTalk.activeCall.calleeNickname
+              : archiTalk.activeCall.callerNickname}{' '}
+            ({archiTalk.micMuted ? '마이크 음소거' : '마이크 켜짐'})
+          </span>
+          <button
+            type="button"
+            onClick={() => archiTalk.setWindowMode('split')}
+            className="px-2.5 py-1 rounded-xl bg-emerald-500/25 hover:bg-emerald-500/40 text-emerald-300 text-[11px] font-bold cursor-pointer"
+          >
+            통화창 열기
+          </button>
+          <button
+            type="button"
+            onClick={() => void archiTalk.endOrCancelCall()}
+            className="px-2 py-1 rounded-xl bg-rose-500/25 hover:bg-rose-500/40 text-rose-300 text-[11px] font-bold cursor-pointer"
+          >
+            통화 종료
+          </button>
+        </div>
+      )}
+
+      <VoiceCallWindow
+        theme={archiTalk.theme}
+        myPlayerKey={archiTalk.me?.playerKey || null}
+        activeCall={archiTalk.activeCall}
+        incomingCalls={archiTalk.incomingCalls}
+        voicePhase={archiTalk.voicePhase}
+        voiceError={archiTalk.voiceError}
+        participants={archiTalk.participants}
+        micMuted={archiTalk.micMuted}
+        peerVolume={archiTalk.peerVolume}
+        callElapsedSec={archiTalk.callElapsedSec}
+        rect={archiTalk.callRect}
+        onChangeRect={archiTalk.setCallRect}
+        onAcceptIncoming={(callId) => void archiTalk.acceptIncomingCall(callId)}
+        onDeclineIncoming={(callId) => void archiTalk.declineIncomingCall(callId)}
+        onEndOrCancelCall={() => void archiTalk.endOrCancelCall()}
+        onToggleMicMute={() => void archiTalk.toggleMicMute()}
+        onChangePeerVolume={archiTalk.setPeerVolume}
+        onRetryConnect={archiTalk.retryVoiceConnect}
+        isScreenSharing={archiTalk.isScreenSharing}
+        onOpenScreenShareModal={() => setIsScreenShareModalOpen(true)}
+        onStopScreenShare={() => void archiTalk.stopScreenShare()}
+      />
+
+      <ScreenShareModal
+        open={isScreenShareModalOpen}
+        theme={archiTalk.theme}
+        onClose={() => setIsScreenShareModalOpen(false)}
+        onStartShare={async () => {
+          setIsScreenShareModalOpen(false);
+          await archiTalk.startScreenShare();
+        }}
+      />
     </main>
   );
 }

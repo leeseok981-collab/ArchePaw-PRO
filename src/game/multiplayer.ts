@@ -1,8 +1,12 @@
+import { tx } from '../i18n';
 import {
   ArmorId,
   DailyQuestId,
   EmoteId,
+  FoodId,
   GameMode,
+  MapPing,
+  MapPingKind,
   PlayerClassId,
   SharedSpawnedMonsterPayload,
   SpawnEggId,
@@ -35,6 +39,11 @@ export interface RemotePlayerPayload {
   weapon: WeaponId;
   armor: ArmorId;
   emote: EmoteId | null;
+  heldFood?: FoodId | null;
+  eating?: boolean;
+  hp?: number;
+  maxHp?: number;
+  level?: number;
 }
 
 export type MultiplayerTransport = 'ws' | 'http' | 'offline';
@@ -58,6 +67,7 @@ export interface MultiplayerCallbacks {
     plots: SavedLandPlot[];
     dailyQuests?: RoomDailyQuestPayload;
     spawnedMonsters?: SharedSpawnedMonsterPayload[];
+    pings?: MapPing[];
   }) => void;
   onPlayerJoin: (player: RemotePlayerPayload) => void;
   onPlayerState: (player: RemotePlayerPayload) => void;
@@ -69,6 +79,8 @@ export interface MultiplayerCallbacks {
   onDailyQuestState?: (daily: RoomDailyQuestPayload) => void;
   onRemoteSpawnEgg?: (monster: SharedSpawnedMonsterPayload) => void;
   onRoomModeChange?: (gameMode: GameMode) => void;
+  onMapPing?: (ping: MapPing) => void;
+  onPingsSync?: (pings: MapPing[]) => void;
   onPlayerEvent?: (event: {
     kind: 'eat_food' | 'daily_complete' | 'boss_defeat';
     label: string;
@@ -98,7 +110,7 @@ function loadOrCreatePlayerName(): string {
   } catch {
     // ignore storage access errors
   }
-  const generated = `냥기사 #${Math.floor(1000 + Math.random() * 8999)}`;
+  const generated = `${tx('냥기사', 'CatKnight', 'ニャン騎士')} #${Math.floor(1000 + Math.random() * 8999)}`;
   try {
     window.localStorage.setItem(NAME_STORAGE_KEY, generated);
   } catch {
@@ -157,10 +169,13 @@ export class MultiplayerClient {
   private pendingActions: Array<Record<string, unknown>> = [];
   private httpInitialized = false;
   private knownHttpPlayerIds = new Set<string>();
+  private knownHttpPlayerSigs = new Map<string, string>();
   private knownHttpHousingSigs = new Map<string, string>();
   private knownHttpPlotIds = new Set<string>();
   private knownHttpSpawnIds = new Set<string>();
   private lastHttpDailySig = '';
+  private httpRevs = { housing: -1, plots: -1, daily: -1, spawn: -1, pings: -1 };
+  private lastEmittedStatusKey = '';
 
   constructor(callbacks: MultiplayerCallbacks) {
     this.callbacks = callbacks;
@@ -257,7 +272,7 @@ export class MultiplayerClient {
       const ws = new WebSocket(wsUrl);
       this.ws = ws;
 
-      // Fast 1.1s WebSocket->HTTP fallback so shared-link visitors sync immediately even on strict proxies
+      // 2.4s WebSocket->HTTP fallback so WebSocket has enough room on slower proxies without laggy HTTP fallback
       this.wsConnectTimeout = window.setTimeout(() => {
         this.wsConnectTimeout = null;
         if (!opened && !this.disposed) {
@@ -268,7 +283,7 @@ export class MultiplayerClient {
           }
           this.startHttpFallback(targetOrigin);
         }
-      }, 1100);
+      }, 2400);
 
       ws.onopen = () => {
         if (this.disposed) {
@@ -322,6 +337,7 @@ export class MultiplayerClient {
               spawnedMonsters: Array.isArray(msg.spawnedMonsters)
                 ? (msg.spawnedMonsters as SharedSpawnedMonsterPayload[])
                 : [],
+              pings: Array.isArray(msg.pings) ? (msg.pings as MapPing[]) : [],
             });
             break;
           }
@@ -358,6 +374,11 @@ export class MultiplayerClient {
           case 'monster:spawn_egg':
             if (msg.monster && typeof msg.monster === 'object') {
               this.callbacks.onRemoteSpawnEgg?.(msg.monster as SharedSpawnedMonsterPayload);
+            }
+            break;
+          case 'map:ping':
+            if (msg.ping && typeof msg.ping === 'object') {
+              this.callbacks.onMapPing?.(msg.ping as MapPing);
             }
             break;
           case 'room:mode':
@@ -421,20 +442,24 @@ export class MultiplayerClient {
     this.activeOrigin = origin;
     this.httpInitialized = false;
     this.knownHttpPlayerIds.clear();
+    this.knownHttpPlayerSigs.clear();
     this.knownHttpHousingSigs.clear();
     this.knownHttpPlotIds.clear();
     this.knownHttpSpawnIds.clear();
     this.lastHttpDailySig = '';
+    this.httpRevs = { housing: -1, plots: -1, daily: -1, spawn: -1, pings: -1 };
 
     let consecutiveFailures = 0;
 
     const pollOnce = async () => {
       if (this.disposed) return;
+      let hasRemotePlayers = false;
       const actionsToSend = this.pendingActions.splice(0, 24);
       const body: Record<string, unknown> = {
         playerId: this.playerId,
         name: this.playerName,
         gameMode: this.preferredMode ?? undefined,
+        knownRevs: this.httpInitialized ? this.httpRevs : undefined,
         ...(this.lastLocalState || {}),
         actions: actionsToSend.length > 0 ? actionsToSend : undefined,
       };
@@ -454,11 +479,13 @@ export class MultiplayerClient {
           roomGameMode?: GameMode;
           playerName?: string;
           shareBaseUrl?: string | null;
+          revs?: { housing?: number; plots?: number; daily?: number; spawn?: number; pings?: number };
           players?: RemotePlayerPayload[];
           housing?: SavedHousingItem[];
           plots?: SavedLandPlot[];
           dailyQuests?: RoomDailyQuestPayload;
           spawnedMonsters?: SharedSpawnedMonsterPayload[];
+          pings?: MapPing[];
         };
         if (this.disposed) return;
 
@@ -478,21 +505,40 @@ export class MultiplayerClient {
         if (typeof data.shareBaseUrl === 'string' && data.shareBaseUrl.length > 0) {
           this.shareBaseUrl = normalizeShareOrigin(data.shareBaseUrl);
         }
+        if (data.revs) {
+          if (typeof data.revs.housing === 'number') this.httpRevs.housing = data.revs.housing;
+          if (typeof data.revs.plots === 'number') this.httpRevs.plots = data.revs.plots;
+          if (typeof data.revs.daily === 'number') this.httpRevs.daily = data.revs.daily;
+          if (typeof data.revs.spawn === 'number') this.httpRevs.spawn = data.revs.spawn;
+          if (typeof data.revs.pings === 'number') this.httpRevs.pings = data.revs.pings;
+        }
         this.emitStatus();
 
         const players = Array.isArray(data.players) ? data.players : [];
-        const housing = Array.isArray(data.housing) ? data.housing : [];
-        const plots = Array.isArray(data.plots) ? data.plots : [];
-        const spawnedMonsters = Array.isArray(data.spawnedMonsters) ? data.spawnedMonsters : [];
+        hasRemotePlayers = players.length > 0;
+        const housing = Array.isArray(data.housing) ? data.housing : null;
+        const plots = Array.isArray(data.plots) ? data.plots : null;
+        const spawnedMonsters = Array.isArray(data.spawnedMonsters) ? data.spawnedMonsters : null;
+        const pings = Array.isArray(data.pings) ? data.pings : null;
+
+        const getPlayerSig = (p: RemotePlayerPayload) =>
+          `${Math.round(p.x * 50)}|${Math.round(p.y * 50)}|${Math.round(p.z * 50)}|${Math.round(p.yaw * 30)}|${Math.round(p.speed * 10)}|${p.isSprinting ? 1 : 0}|${p.isGrounded ? 1 : 0}|${p.swinging ? 1 : 0}|${p.playerClass || ''}|${p.gameMode || ''}|${p.weapon}|${p.armor}|${p.emote || ''}|${p.heldFood || ''}|${p.eating ? 1 : 0}|${p.hp ?? ''}|${p.level ?? ''}|${p.name}`;
 
         if (!this.httpInitialized) {
           this.httpInitialized = true;
-          for (const p of players) this.knownHttpPlayerIds.add(p.id);
-          for (const h of housing) {
+          const initHousing = housing ?? [];
+          const initPlots = plots ?? [];
+          const initSpawns = spawnedMonsters ?? [];
+          const initPings = pings ?? [];
+          for (const p of players) {
+            this.knownHttpPlayerIds.add(p.id);
+            this.knownHttpPlayerSigs.set(p.id, getPlayerSig(p));
+          }
+          for (const h of initHousing) {
             this.knownHttpHousingSigs.set(h.id, `${h.material}:${h.color}:${h.durability ?? ''}:${h.isDoorOpen ?? ''}`);
           }
-          for (const pl of plots) this.knownHttpPlotIds.add(pl.id);
-          for (const sm of spawnedMonsters) this.knownHttpSpawnIds.add(sm.id);
+          for (const pl of initPlots) this.knownHttpPlotIds.add(pl.id);
+          for (const sm of initSpawns) this.knownHttpSpawnIds.add(sm.id);
           if (data.dailyQuests) {
             this.lastHttpDailySig = JSON.stringify(data.dailyQuests);
           }
@@ -502,56 +548,65 @@ export class MultiplayerClient {
             roomGameMode: this.roomGameMode,
             playerName: this.playerName,
             players,
-            housing,
-            plots,
+            housing: initHousing,
+            plots: initPlots,
             dailyQuests: data.dailyQuests,
-            spawnedMonsters,
+            spawnedMonsters: initSpawns,
+            pings: initPings,
           });
         } else {
-          // Diff players
+          // Diff players (skip stationary/unchanged states)
           const currentPids = new Set<string>();
           for (const p of players) {
             currentPids.add(p.id);
+            const pSig = getPlayerSig(p);
             if (!this.knownHttpPlayerIds.has(p.id)) {
               this.knownHttpPlayerIds.add(p.id);
+              this.knownHttpPlayerSigs.set(p.id, pSig);
               this.callbacks.onPlayerJoin(p);
-            } else {
+            } else if (this.knownHttpPlayerSigs.get(p.id) !== pSig) {
+              this.knownHttpPlayerSigs.set(p.id, pSig);
               this.callbacks.onPlayerState(p);
             }
           }
           for (const oldPid of Array.from(this.knownHttpPlayerIds)) {
             if (!currentPids.has(oldPid)) {
               this.knownHttpPlayerIds.delete(oldPid);
+              this.knownHttpPlayerSigs.delete(oldPid);
               this.callbacks.onPlayerLeave(oldPid);
             }
           }
 
-          // Diff housing
-          const currentHids = new Set<string>();
-          for (const h of housing) {
-            currentHids.add(h.id);
-            const sig = `${h.material}:${h.color}:${h.durability ?? ''}:${h.isDoorOpen ?? ''}:${h.gx}:${h.gz}:${h.level}`;
-            if (this.knownHttpHousingSigs.get(h.id) !== sig) {
-              this.knownHttpHousingSigs.set(h.id, sig);
-              this.callbacks.onHousingUpsert(h);
+          // Diff housing only when server sent a revision delta
+          if (housing) {
+            const currentHids = new Set<string>();
+            for (const h of housing) {
+              currentHids.add(h.id);
+              const sig = `${h.material}:${h.color}:${h.durability ?? ''}:${h.isDoorOpen ?? ''}:${h.gx}:${h.gz}:${h.level}`;
+              if (this.knownHttpHousingSigs.get(h.id) !== sig) {
+                this.knownHttpHousingSigs.set(h.id, sig);
+                this.callbacks.onHousingUpsert(h);
+              }
             }
-          }
-          for (const oldHid of Array.from(this.knownHttpHousingSigs.keys())) {
-            if (!currentHids.has(oldHid)) {
-              this.knownHttpHousingSigs.delete(oldHid);
-              this.callbacks.onHousingDelete(oldHid, false);
-            }
-          }
-
-          // Diff plots
-          for (const pl of plots) {
-            if (!this.knownHttpPlotIds.has(pl.id)) {
-              this.knownHttpPlotIds.add(pl.id);
-              this.callbacks.onPlotClaim(pl);
+            for (const oldHid of Array.from(this.knownHttpHousingSigs.keys())) {
+              if (!currentHids.has(oldHid)) {
+                this.knownHttpHousingSigs.delete(oldHid);
+                this.callbacks.onHousingDelete(oldHid, false);
+              }
             }
           }
 
-          // Diff daily quests
+          // Diff plots only when server sent a revision delta
+          if (plots) {
+            for (const pl of plots) {
+              if (!this.knownHttpPlotIds.has(pl.id)) {
+                this.knownHttpPlotIds.add(pl.id);
+                this.callbacks.onPlotClaim(pl);
+              }
+            }
+          }
+
+          // Diff daily quests only when server sent a revision delta
           if (data.dailyQuests) {
             const dSig = JSON.stringify(data.dailyQuests);
             if (dSig !== this.lastHttpDailySig) {
@@ -560,12 +615,18 @@ export class MultiplayerClient {
             }
           }
 
-          // Diff spawned monsters
-          for (const sm of spawnedMonsters) {
-            if (!this.knownHttpSpawnIds.has(sm.id)) {
-              this.knownHttpSpawnIds.add(sm.id);
-              this.callbacks.onRemoteSpawnEgg?.(sm);
+          // Diff spawned monsters only when server sent a revision delta
+          if (spawnedMonsters) {
+            for (const sm of spawnedMonsters) {
+              if (!this.knownHttpSpawnIds.has(sm.id)) {
+                this.knownHttpSpawnIds.add(sm.id);
+                this.callbacks.onRemoteSpawnEgg?.(sm);
+              }
             }
+          }
+
+          if (pings) {
+            this.callbacks.onPingsSync?.(pings);
           }
         }
       } catch {
@@ -587,7 +648,7 @@ export class MultiplayerClient {
       }
 
       if (!this.disposed) {
-        this.httpPollTimer = window.setTimeout(pollOnce, 220);
+        this.httpPollTimer = window.setTimeout(pollOnce, hasRemotePlayers ? 380 : 750);
       }
     };
 
@@ -601,6 +662,9 @@ export class MultiplayerClient {
     } catch {
       hostLabel = window.location.hostname;
     }
+    const key = `${this.connected ? 1 : 0}|${this.roomId}|${this.playerId ?? ''}|${this.playerName}|${this.transport}|${hostLabel}`;
+    if (key === this.lastEmittedStatusKey) return;
+    this.lastEmittedStatusKey = key;
     this.callbacks.onStatusChange(
       this.connected,
       this.roomId,
@@ -763,6 +827,15 @@ export class MultiplayerClient {
   public sendRoomMode(gameMode: GameMode): void {
     this.preferredMode = gameMode;
     const payload = { type: 'room:set_mode', gameMode };
+    if (this.transport === 'ws' && this.ws?.readyState === WebSocket.OPEN) {
+      this.ws.send(JSON.stringify(payload));
+    } else if (this.transport === 'http') {
+      this.pendingActions.push(payload);
+    }
+  }
+
+  public sendMapPing(id: string, kind: MapPingKind, x: number, z: number, label?: string): void {
+    const payload = { type: 'map:ping', id, kind, x, z, label };
     if (this.transport === 'ws' && this.ws?.readyState === WebSocket.OPEN) {
       this.ws.send(JSON.stringify(payload));
     } else if (this.transport === 'http') {

@@ -1,7 +1,10 @@
-import React, { useCallback, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  ArrowDown,
   ArrowUp,
   Check,
+  Crown,
+  Flame,
   Hammer,
   RotateCw,
   Shield,
@@ -13,17 +16,28 @@ import {
   Crosshair,
   Heart,
   Wand2,
+  Waves,
+  Droplets,
 } from 'lucide-react';
-import { getClassSkillsCatalog, HudSnapshot, WarriorSkillId } from '../game/types';
+import {
+  AnySkillId,
+  getAnySkillSpec,
+  getClassSkillsCatalog,
+  HudSnapshot,
+  isSummonSkillId,
+} from '../game/types';
 import { MobileUiScale } from '../game/userConfig';
 
 interface MobileControlsProps {
   hud: HudSnapshot;
   uiScale?: MobileUiScale;
+  dockCollapsed?: boolean;
   onMoveInput: (right: number, forward: number, sprint: boolean) => void;
   onJump: () => void;
+  onFlyDirChange?: (dir: -1 | 0 | 1) => void;
   onAction: () => void;
-  onCastSkill: (skillId: WarriorSkillId) => void;
+  onCastSkill: (skillId: AnySkillId) => void;
+  onTriggerSkillSlot?: (slotIndex: number) => void;
   onToggleHousing: () => void;
   onConfirmHousing: () => void;
   onRotateHousing: () => void;
@@ -39,20 +53,43 @@ interface MobileControlsProps {
 export const MobileControls: React.FC<MobileControlsProps> = ({
   hud,
   uiScale = 'compact',
+  dockCollapsed = true,
   onMoveInput,
   onJump,
+  onFlyDirChange,
   onAction,
   onCastSkill,
+  onTriggerSkillSlot,
   onToggleHousing,
   onConfirmHousing,
   onRotateHousing,
   onExitHousing,
 }) => {
+  const [vpMin, setVpMin] = useState<number>(() =>
+    typeof window !== 'undefined' ? Math.min(window.innerWidth, window.innerHeight) : 420,
+  );
+  const [vpWidth, setVpWidth] = useState<number>(() =>
+    typeof window !== 'undefined' ? window.innerWidth : 420,
+  );
+  useEffect(() => {
+    const syncVp = () => {
+      setVpMin(Math.min(window.innerWidth, window.innerHeight));
+      setVpWidth(window.innerWidth);
+    };
+    window.addEventListener('resize', syncVp);
+    window.addEventListener('orientationchange', syncVp);
+    return () => {
+      window.removeEventListener('resize', syncVp);
+      window.removeEventListener('orientationchange', syncVp);
+    };
+  }, []);
+
   const isCompact = uiScale === 'compact';
-  const padSize = isCompact ? 96 : 112;
-  const knobSize = isCompact ? 38 : 44;
+  const uiRatio = Math.max(0.76, Math.min(1.16, vpMin / 400)) * (isCompact ? 0.94 : 1.06);
+  const padSize = Math.round(98 * uiRatio);
+  const knobSize = Math.round(39 * uiRatio);
   const padRadius = padSize * 0.5;
-  const knobMax = isCompact ? 31 : 37;
+  const knobMax = Math.round(32 * uiRatio);
 
   const padRef = useRef<HTMLDivElement | null>(null);
   const joyPointerIdRef = useRef<number | null>(null);
@@ -122,11 +159,22 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
   };
 
   const housingActive = hud.housing.mode !== 'off';
+  const isCreativeFlying = hud.gameMode === 'creative' && hud.isFlying;
   const classSkills = getClassSkillsCatalog(hud.playerClass);
+  const equippedSkillIds: AnySkillId[] =
+    hud.equippedSkillSlots && hud.equippedSkillSlots.length === 4
+      ? hud.equippedSkillSlots
+      : classSkills.map((s) => s.id);
+  const equippedSkillSpecs = equippedSkillIds.map((id) => getAnySkillSpec(hud.playerClass, id));
   const actionLabel = hud.nearbyHint ? '채집' : '공격';
 
-  const renderSkillIcon = (id: WarriorSkillId) => {
+  const renderSkillIcon = (id: string) => {
     const iconCls = isCompact ? 'w-3.5 h-3.5' : 'w-4 h-4';
+    if (id.startsWith('mobskill:') || isSummonSkillId(id)) {
+      return <Sparkles className={iconCls} />;
+    }
+    if (id === 'tidal_slash') return <Waves className={iconCls} />;
+    if (id === 'abyssal_vortex') return <Droplets className={iconCls} />;
     if (hud.playerClass === 'archer') {
       switch (id) {
         case 'whirlwind':
@@ -163,6 +211,41 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
           return <Sparkles className={iconCls} />;
       }
     }
+    if (hud.playerClass === 'martial_artist') {
+      switch (id) {
+        case 'whirlwind':
+        case 'earthbreaker':
+          return <Flame className={iconCls} />;
+        case 'vanguard_dash':
+          return <Zap className={iconCls} />;
+        default:
+          return <Crown className={iconCls} />;
+      }
+    }
+    if (hud.playerClass === 'spellblade') {
+      switch (id) {
+        case 'whirlwind':
+          return <Swords className={iconCls} />;
+        case 'vanguard_dash':
+          return <Zap className={iconCls} />;
+        case 'earthbreaker':
+          return <Sparkles className={iconCls} />;
+        default:
+          return <Shield className={iconCls} />;
+      }
+    }
+    if (hud.playerClass === 'summoner') {
+      switch (id) {
+        case 'whirlwind':
+          return <Flame className={iconCls} />;
+        case 'vanguard_dash':
+          return <Zap className={iconCls} />;
+        case 'earthbreaker':
+          return <Sparkles className={iconCls} />;
+        default:
+          return <Crown className={iconCls} />;
+      }
+    }
     switch (id) {
       case 'whirlwind':
         return <Wind className={iconCls} />;
@@ -171,25 +254,28 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
       case 'earthbreaker':
         return <Swords className={iconCls} />;
       case 'warcry':
+      default:
         return <Shield className={iconCls} />;
     }
   };
 
   // Curved ergonomic skill arc positions anchored around the bottom-right primary Attack button
-  const primarySize = isCompact ? 58 : 66;
-  const jumpSize = isCompact ? 46 : 52;
-  const skillSize = isCompact ? 40 : 44;
-  const housingBtnSize = isCompact ? 36 : 40;
-  const arcRadius = isCompact ? 76 : 88;
+  const primarySize = Math.round(60 * uiRatio);
+  const jumpSize = Math.round(47 * uiRatio);
+  const skillSize = Math.round(40 * uiRatio);
+  const housingBtnSize = Math.round(37 * uiRatio);
+  const housingActionSize = Math.round(44 * uiRatio);
+  const arcRadius = Math.round(78 * uiRatio);
   // 4 skills spread evenly along a graceful 105°..185° quarter-arc above-left of the primary button
   const arcAnglesDeg = [190, 160, 130, 100];
 
-  const bottomOffset = isCompact
-    ? 'calc(44px + env(safe-area-inset-bottom, 0px))'
-    : 'calc(52px + env(safe-area-inset-bottom, 0px))';
+  const isNarrowPortraitWithDock = vpWidth < 680 && !dockCollapsed && !housingActive;
+  const bottomOffset = isNarrowPortraitWithDock
+    ? 'calc(clamp(142px, 21dvh, 168px) + env(safe-area-inset-bottom, 0px))'
+    : 'calc(clamp(14px, 2.8dvh, 28px) + env(safe-area-inset-bottom, 0px))';
 
   return (
-    <div className="fixed inset-0 z-15 pointer-events-none select-none">
+    <div className="fixed inset-0 z-[15] pointer-events-none select-none touch-none-game">
       {/* LEFT THUMB ZONE: Minimalist Virtual Joystick */}
       <div
         className="absolute pointer-events-auto flex flex-col items-center gap-1.5"
@@ -266,15 +352,31 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
             height: arcRadius + primarySize + 28,
           }}
         >
-          {/* 4 Class Skills arranged along a clean curved thumb-arc */}
-          {classSkills.map((meta, idx) => {
-            const st = hud.warriorSkills.find((s) => s.id === meta.id);
-            const onCd = Boolean(st && st.cooldownRemaining > 0.05);
-            const lowStam = hud.stamina < meta.staminaCost;
+          {/* 4 Equipped Skills (or Swapped Monster Summon Skills) arranged along a curved thumb-arc */}
+          {(hud.effectiveSkillSlots && hud.effectiveSkillSlots.length === 4
+            ? hud.effectiveSkillSlots
+            : equippedSkillSpecs.map((spec, idx) => {
+                const st = hud.warriorSkills.find((s) => s.id === spec.id) || hud.warriorSkills[idx];
+                return {
+                  slotIndex: idx,
+                  hotkey: ['Q', 'E', 'R', 'T'][idx] || 'Q',
+                  mode: 'player' as const,
+                  skillId: spec.id,
+                  name: spec.name,
+                  shortName: spec.shortName,
+                  description: spec.description,
+                  accentHex: spec.accentHex,
+                  staminaCost: spec.staminaCost,
+                  cooldownRemaining: st?.cooldownRemaining ?? 0,
+                  cooldownTotal: st?.cooldownTotal ?? spec.baseCooldown,
+                };
+              })
+          ).map((slot, idx) => {
+            const onCd = slot.cooldownRemaining > 0.05;
+            const lowStam = hud.stamina < slot.staminaCost;
             const disabled = onCd || lowStam;
             const deg = arcAnglesDeg[idx] ?? 140;
             const rad = (deg * Math.PI) / 180;
-            // Anchor center around primary attack button (bottom-right)
             const centerRight = primarySize * 0.5;
             const centerBottom = primarySize * 0.5;
             const offsetRight = centerRight - Math.cos(rad) * arcRadius - skillSize * 0.5;
@@ -282,22 +384,28 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
 
             return (
               <button
-                key={meta.id}
+                key={`${idx}-${slot.skillId}`}
                 type="button"
                 disabled={disabled}
                 onPointerDown={(e) => {
                   e.stopPropagation();
                   e.preventDefault();
-                  if (!disabled) onCastSkill(meta.id);
+                  if (!disabled) {
+                    if (onTriggerSkillSlot) {
+                      onTriggerSkillSlot(idx);
+                    } else if (!slot.skillId.startsWith('mobskill:')) {
+                      onCastSkill(slot.skillId as AnySkillId);
+                    }
+                  }
                 }}
-                aria-label={meta.name}
+                aria-label={slot.name}
                 style={{
                   width: skillSize,
                   height: skillSize,
                   right: offsetRight,
                   bottom: offsetBottom,
-                  borderColor: disabled ? 'rgba(255,255,255,0.12)' : `${meta.accentHex}88`,
-                  color: disabled ? '#64748b' : meta.accentHex,
+                  borderColor: disabled ? 'rgba(255,255,255,0.12)' : `${slot.accentHex}88`,
+                  color: disabled ? '#64748b' : slot.accentHex,
                   touchAction: 'none',
                 }}
                 className={`pointer-events-auto absolute rounded-full border flex flex-col items-center justify-center transition-transform active:scale-90 ${
@@ -306,12 +414,12 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
                     : 'bg-[#0e1520]/80 shadow-md cursor-pointer'
                 }`}
               >
-                {onCd && st ? (
+                {onCd ? (
                   <span className="text-[11px] font-mono-num font-bold text-[#e2e8f0]">
-                    {st.cooldownRemaining.toFixed(0)}
+                    {slot.cooldownRemaining.toFixed(0)}
                   </span>
                 ) : (
-                  renderSkillIcon(meta.id)
+                  renderSkillIcon(slot.skillId)
                 )}
               </button>
             );
@@ -338,15 +446,28 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
             <Hammer className="w-3.5 h-3.5" />
           </button>
 
-          {/* Jump Button tucked right above primary Attack */}
+          {/* Jump / Creative Ascend Button tucked right above primary Attack */}
           <button
             type="button"
             onPointerDown={(e) => {
               e.stopPropagation();
               e.preventDefault();
               onJump();
+              if (hud.gameMode === 'creative') {
+                onFlyDirChange?.(1);
+              }
             }}
-            aria-label="점프"
+            onPointerUp={(e) => {
+              e.stopPropagation();
+              if (hud.gameMode === 'creative') onFlyDirChange?.(0);
+            }}
+            onPointerCancel={() => {
+              if (hud.gameMode === 'creative') onFlyDirChange?.(0);
+            }}
+            onPointerLeave={() => {
+              if (hud.gameMode === 'creative') onFlyDirChange?.(0);
+            }}
+            aria-label={isCreativeFlying ? '비행 상승 / 두 번 탭 비행 해제' : '점프'}
             style={{
               width: jumpSize,
               height: jumpSize,
@@ -354,10 +475,43 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
               bottom: primarySize + 10,
               touchAction: 'none',
             }}
-            className="pointer-events-auto absolute rounded-full bg-[#0e1520]/80 border border-white/22 text-[#e2f2ff] flex items-center justify-center shadow-md active:scale-90 cursor-pointer"
+            className={`pointer-events-auto absolute rounded-full border flex items-center justify-center shadow-md active:scale-90 cursor-pointer ${
+              isCreativeFlying
+                ? 'bg-[#0c2334]/88 border-[#38bdf8]/75 text-[#7dd3fc]'
+                : 'bg-[#0e1520]/80 border-white/22 text-[#e2f2ff]'
+            }`}
           >
             <ArrowUp className={isCompact ? 'w-4 h-4' : 'w-5 h-5'} />
           </button>
+
+          {/* Creative Flight Descend Button (shown while flying) */}
+          {isCreativeFlying && (
+            <button
+              type="button"
+              onPointerDown={(e) => {
+                e.stopPropagation();
+                e.preventDefault();
+                onFlyDirChange?.(-1);
+              }}
+              onPointerUp={(e) => {
+                e.stopPropagation();
+                onFlyDirChange?.(0);
+              }}
+              onPointerCancel={() => onFlyDirChange?.(0)}
+              onPointerLeave={() => onFlyDirChange?.(0)}
+              aria-label="비행 하강"
+              style={{
+                width: jumpSize,
+                height: jumpSize,
+                right: jumpSize + 10,
+                bottom: primarySize + 10,
+                touchAction: 'none',
+              }}
+              className="pointer-events-auto absolute rounded-full bg-[#1b162d]/88 border border-[#a78bfa]/75 text-[#ddd6fe] flex items-center justify-center shadow-md active:scale-90 cursor-pointer"
+            >
+              <ArrowDown className={isCompact ? 'w-4 h-4' : 'w-5 h-5'} />
+            </button>
+          )}
 
           {/* Primary Attack / Gather Button in natural right-thumb resting corner */}
           <button
@@ -409,7 +563,7 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
                 onRotateHousing();
               }}
               aria-label="90도 회전"
-              style={{ width: 44, height: 44, touchAction: 'none' }}
+              style={{ width: housingActionSize, height: housingActionSize, touchAction: 'none' }}
               className="rounded-full bg-[#0e1520]/84 border border-white/22 text-[#e2e8f0] flex items-center justify-center shadow-md active:scale-90 cursor-pointer"
             >
               <RotateCw className="w-4 h-4" />
@@ -422,7 +576,7 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
                 onExitHousing();
               }}
               aria-label="건축 종료"
-              style={{ width: 44, height: 44, touchAction: 'none' }}
+              style={{ width: housingActionSize, height: housingActionSize, touchAction: 'none' }}
               className="rounded-full bg-[#2a1519]/88 border border-[#f87171]/60 text-[#fca5a5] flex items-center justify-center shadow-md active:scale-90 cursor-pointer"
             >
               <X className="w-4 h-4" />
@@ -436,7 +590,7 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
               onConfirmHousing();
             }}
             aria-label="배치 확정"
-            style={{ width: 58, height: 58, touchAction: 'none' }}
+            style={{ width: primarySize, height: primarySize, touchAction: 'none' }}
             className="rounded-full bg-[#0f382e]/92 border-2 border-[#38f2c8]/85 text-[#7cf7dc] flex flex-col items-center justify-center shadow-lg active:scale-92 cursor-pointer"
           >
             <Check className="w-5 h-5" />

@@ -166,6 +166,47 @@ export const CraftItemArt: React.FC<CraftItemArtProps> = ({
     );
   }
 
+  if (itemKey === 'mat:water_jewel') {
+    return (
+      <svg width={size} height={size} viewBox="0 0 64 64" fill="none" className={className} aria-hidden="true">
+        <defs>
+          <linearGradient id={`wj-${uid}`} x1="16" y1="8" x2="48" y2="56" gradientUnits="userSpaceOnUse">
+            <stop offset="0%" stopColor="#ecfeff" />
+            <stop offset="42%" stopColor="#38bdf8" />
+            <stop offset="100%" stopColor="#0369a1" />
+          </linearGradient>
+        </defs>
+        <circle cx="32" cy="34" r="22" stroke="#67e8f9" strokeOpacity="0.45" strokeWidth="1.4" strokeDasharray="4 3" />
+        <path
+          d="M32 9 C32 9 50 29 50 40 C50 50 42 56 32 56 C22 56 14 50 14 40 C14 29 32 9 32 9 Z"
+          fill={`url(#wj-${uid})`}
+          stroke="#cffafe"
+          strokeWidth="1.8"
+        />
+        <polygon points="32,20 39,34 32,46 25,34" fill="#e0f2fe" opacity="0.42" />
+        <path d="M23 36 C23 43 27 48 32 49" stroke="#ffffff" strokeWidth="2.2" strokeLinecap="round" opacity="0.7" />
+      </svg>
+    );
+  }
+
+  if (itemKey === 'mat:flame_stone') {
+    return (
+      <svg width={size} height={size} viewBox="0 0 64 64" fill="none" className={className} aria-hidden="true">
+        <defs>
+          <linearGradient id={`fs-${uid}`} x1="16" y1="10" x2="48" y2="56" gradientUnits="userSpaceOnUse">
+            <stop offset="0%" stopColor="#fef08a" />
+            <stop offset="42%" stopColor="#ef4444" />
+            <stop offset="100%" stopColor="#7f1d1d" />
+          </linearGradient>
+        </defs>
+        <circle cx="32" cy="34" r="22" stroke="#fca5a5" strokeOpacity="0.45" strokeWidth="1.4" strokeDasharray="4 3" />
+        <polygon points="32,8 48,24 44,52 20,52 16,24" fill={`url(#fs-${uid})`} stroke="#450a0a" strokeWidth="1.8" />
+        <polygon points="32,14 42,28 38,46 26,46 22,28" fill="#fde047" opacity="0.65" />
+        <path d="M32 20 L35 28 L32 36 L29 28 Z" fill="#ffffff" opacity="0.85" />
+      </svg>
+    );
+  }
+
   // Potion Consumable
   if (itemKey === 'potion') {
     return (
@@ -324,6 +365,66 @@ export const CraftItemArt: React.FC<CraftItemArtProps> = ({
     );
   }
 
+  // Martial Artist Bare-Hand Knuckle Wraps
+  if (itemKey.includes('wraps') || itemKey.includes('knuckles')) {
+    const wrapBase = itemKey.includes('dragon')
+      ? '#fef08a'
+      : itemKey.includes('iron')
+        ? '#cbd5e1'
+        : '#f5ead6';
+    const bandColor = itemKey.includes('dragon')
+      ? '#f59e0b'
+      : itemKey.includes('iron')
+        ? '#f97316'
+        : '#ef4444';
+    return (
+      <svg width={size} height={size} viewBox="0 0 64 64" fill="none" className={className} aria-hidden="true">
+        <defs>
+          <linearGradient id={`kw-${uid}`} x1="14" y1="14" x2="50" y2="52" gradientUnits="userSpaceOnUse">
+            <stop offset="0%" stopColor="#ffffff" />
+            <stop offset="50%" stopColor={wrapBase} />
+            <stop offset="100%" stopColor="#94a3b8" />
+          </linearGradient>
+        </defs>
+        <rect x="15" y="20" width="34" height="25" rx="7" fill={`url(#kw-${uid})`} stroke="#292524" strokeWidth="1.8" />
+        <rect x="18" y="42" width="28" height="9" rx="3" fill={bandColor} stroke="#450a0a" strokeWidth="1.5" />
+        <path d="M16 27 L48 25 M16 34 L48 32 M18 39 L46 38" stroke="#78716c" strokeWidth="1.7" strokeLinecap="round" opacity="0.7" />
+        <circle cx="23" cy="21" r="3" fill={bandColor} stroke="#1c1917" strokeWidth="1.2" />
+        <circle cx="32" cy="20" r="3" fill={bandColor} stroke="#1c1917" strokeWidth="1.2" />
+        <circle cx="41" cy="21" r="3" fill={bandColor} stroke="#1c1917" strokeWidth="1.2" />
+      </svg>
+    );
+  }
+
+  // Summoner Soul-Flame Staves (check before generic staff!)
+  if (
+    itemKey.includes('soul_flame') ||
+    itemKey.includes('phantom_pact') ||
+    itemKey.includes('abyssal_sovereign')
+  ) {
+    const flameOuter = itemKey.includes('abyssal')
+      ? '#f0abfc'
+      : itemKey.includes('phantom')
+        ? '#c084fc'
+        : '#a855f7';
+    return (
+      <svg width={size} height={size} viewBox="0 0 64 64" fill="none" className={className} aria-hidden="true">
+        <line x1="14" y1="53" x2="43" y2="23" stroke="#5b3b24" strokeWidth="5.5" strokeLinecap="round" />
+        <line x1="14" y1="53" x2="43" y2="23" stroke="#8b5e3c" strokeWidth="1.8" strokeLinecap="round" />
+        <circle cx="43" cy="23" r="5" fill="#e7e5e4" stroke="#292524" strokeWidth="1.5" />
+        <circle cx="41.5" cy="22.5" r="1.1" fill="#18181b" />
+        <circle cx="44.8" cy="22.5" r="1.1" fill="#18181b" />
+        <path
+          d="M44 7 C52 12 53 20 46 23 C39 20 39 12 44 7 Z"
+          fill={flameOuter}
+          stroke="#f5d0fe"
+          strokeWidth="1.5"
+        />
+        <path d="M44 12 C48 15 48 19 45 21 C42 19 42 15 44 12 Z" fill="#ffffff" opacity="0.78" />
+      </svg>
+    );
+  }
+
   // Staves & Wands
   if (itemKey.includes('staff') || itemKey.includes('wand')) {
     const orb = itemKey.includes('seraph')
@@ -353,6 +454,121 @@ export const CraftItemArt: React.FC<CraftItemArtProps> = ({
         <polygon points="50,12 37,27 29,34 25,30" fill="#e2e8f0" stroke="#0f172a" strokeWidth="1.5" />
         <line x1="21" y1="26" x2="36" y2="41" stroke="#e6b43c" strokeWidth="4" strokeLinecap="round" />
         <line x1="15" y1="48" x2="27" y2="35" stroke="#475569" strokeWidth="5.5" strokeLinecap="round" />
+      </svg>
+    );
+  }
+
+  // Spellblade Magic Swords
+  if (
+    itemKey.includes('arcane_rune') ||
+    itemKey.includes('astral_spellblade') ||
+    itemKey.includes('sovereign_magic')
+  ) {
+    const auraColor = itemKey.includes('sovereign')
+      ? '#22d3ee'
+      : itemKey.includes('astral')
+        ? '#60a5fa'
+        : '#38bdf8';
+    return (
+      <svg width={size} height={size} viewBox="0 0 64 64" fill="none" className={className} aria-hidden="true">
+        <defs>
+          <linearGradient id={`spb-${uid}`} x1="22" y1="8" x2="54" y2="42" gradientUnits="userSpaceOnUse">
+            <stop offset="0%" stopColor="#ecfeff" />
+            <stop offset="45%" stopColor={auraColor} />
+            <stop offset="100%" stopColor="#1d4ed8" />
+          </linearGradient>
+        </defs>
+        <circle cx="44" cy="20" r="11" stroke={auraColor} strokeWidth="1.3" strokeDasharray="3 3" opacity="0.7" />
+        <polygon points="54,9 48,26 27,45 20,38 39,17" fill={`url(#spb-${uid})`} stroke="#0f172a" strokeWidth="1.6" strokeLinejoin="round" />
+        <line x1="27" y1="39" x2="49" y2="16" stroke="#ffffff" strokeWidth="1.8" opacity="0.85" />
+        <line x1="16" y1="30" x2="34" y2="48" stroke="#facc15" strokeWidth="4.6" strokeLinecap="round" />
+        <circle cx="25" cy="39" r="3" fill={auraColor} stroke="#fef08a" strokeWidth="1.3" />
+        <line x1="11" y1="53" x2="22" y2="42" stroke="#1e293b" strokeWidth="5.5" strokeLinecap="round" />
+      </svg>
+    );
+  }
+
+  // Housing Placeable Furniture & Farming Art
+  if (itemKey === 'workbench') {
+    return (
+      <svg width={size} height={size} viewBox="0 0 64 64" fill="none" className={className} aria-hidden="true">
+        <rect x="10" y="25" width="44" height="10" rx="2.5" fill="#b47a44" stroke="#2c180a" strokeWidth="1.8" />
+        <rect x="14" y="35" width="7" height="20" rx="1.5" fill="#7c4f28" stroke="#2c180a" strokeWidth="1.6" />
+        <rect x="43" y="35" width="7" height="20" rx="1.5" fill="#7c4f28" stroke="#2c180a" strokeWidth="1.6" />
+        <rect x="19" y="42" width="26" height="5" rx="1" fill="#8f5d32" stroke="#2c180a" strokeWidth="1.4" />
+        <path d="M19 25 L23 14 L34 14 L36 20 L27 20 L27 25 Z" fill="#94a3b8" stroke="#0f172a" strokeWidth="1.6" strokeLinejoin="round" />
+        <rect x="38" y="13" width="12" height="6" rx="1.5" fill="#e6b43c" stroke="#291d05" strokeWidth="1.5" />
+        <line x1="44" y1="19" x2="44" y2="25" stroke="#5c3a1d" strokeWidth="3.2" strokeLinecap="round" />
+      </svg>
+    );
+  }
+
+  if (itemKey === 'cooking_counter') {
+    return (
+      <svg width={size} height={size} viewBox="0 0 64 64" fill="none" className={className} aria-hidden="true">
+        <rect x="9" y="27" width="46" height="7" rx="2" fill="#d6c6b2" stroke="#2a1d12" strokeWidth="1.7" />
+        <rect x="12" y="34" width="40" height="21" rx="2" fill="#8f5b34" stroke="#2a1d12" strokeWidth="1.7" />
+        <line x1="32" y1="34" x2="32" y2="55" stroke="#4f2e15" strokeWidth="1.8" />
+        <circle cx="26" cy="43" r="1.8" fill="#facc15" />
+        <circle cx="38" cy="43" r="1.8" fill="#facc15" />
+        <ellipse cx="23" cy="21" rx="8.5" ry="5" fill="#475569" stroke="#0f172a" strokeWidth="1.6" />
+        <rect x="15" y="19" width="16" height="8" rx="2" fill="#334155" stroke="#0f172a" strokeWidth="1.6" />
+        <path d="M20 14 C19 10 22 9 21 6" stroke="#fb923c" strokeWidth="2" strokeLinecap="round" />
+        <path d="M26 14 C25 10 28 9 27 6" stroke="#fde047" strokeWidth="2" strokeLinecap="round" />
+        <rect x="37" y="23" width="12" height="4" rx="1" fill="#c88d55" stroke="#2a1d12" strokeWidth="1.2" />
+      </svg>
+    );
+  }
+
+  if (itemKey === 'farm_plot') {
+    return (
+      <svg width={size} height={size} viewBox="0 0 64 64" fill="none" className={className} aria-hidden="true">
+        <rect x="9" y="28" width="46" height="24" rx="4" fill="#6b4423" stroke="#291708" strokeWidth="1.8" />
+        <rect x="13" y="31" width="38" height="17" rx="2" fill="#4a2e18" />
+        <line x1="16" y1="37" x2="48" y2="37" stroke="#36200f" strokeWidth="2" />
+        <line x1="16" y1="43" x2="48" y2="43" stroke="#36200f" strokeWidth="2" />
+        <path d="M22 33 C20 25 16 21 14 23 C14 27 18 31 22 33 Z" fill="#4ade80" stroke="#14532d" strokeWidth="1.3" />
+        <path d="M22 33 C25 24 29 20 31 23 C31 27 26 31 22 33 Z" fill="#22c55e" stroke="#14532d" strokeWidth="1.3" />
+        <path d="M41 33 C39 24 36 20 34 23 C34 27 37 30 41 33 Z" fill="#4ade80" stroke="#14532d" strokeWidth="1.3" />
+        <path d="M41 33 C44 23 48 20 50 23 C49 27 45 31 41 33 Z" fill="#86efac" stroke="#14532d" strokeWidth="1.3" />
+      </svg>
+    );
+  }
+
+  if (itemKey.startsWith('seed:')) {
+    const seedCol =
+      itemKey.includes('carrot') ? '#fb923c' : itemKey.includes('berry') ? '#f43f5e' : '#facc15';
+    return (
+      <svg width={size} height={size} viewBox="0 0 64 64" fill="none" className={className} aria-hidden="true">
+        <path d="M20 22 L44 22 L50 50 C50 53 47 55 44 55 L20 55 C17 55 14 53 14 50 Z" fill="#a67c52" stroke="#3b2613" strokeWidth="1.8" />
+        <path d="M23 22 C23 15 27 12 32 12 C37 12 41 15 41 22" fill="#c29568" stroke="#3b2613" strokeWidth="1.7" />
+        <path d="M20 23 L44 23" stroke="#e6b43c" strokeWidth="2.4" strokeLinecap="round" />
+        <circle cx="32" cy="39" r="7.5" fill={seedCol} stroke="#1e293b" strokeWidth="1.5" />
+        <path d="M32 32 C34 28 38 28 38 31 C36 33 34 33 32 32 Z" fill="#4ade80" />
+      </svg>
+    );
+  }
+
+  if (itemKey.startsWith('food:')) {
+    const fKey = itemKey.slice(5);
+    const bowlCol =
+      fKey === 'carrot_soup'
+        ? '#fb923c'
+        : fKey === 'berry_jam'
+          ? '#f43f5e'
+          : fKey === 'honey_wheat_bread' || fKey === 'wheat'
+            ? '#facc15'
+            : fKey === 'royal_steak'
+              ? '#ef4444'
+              : '#fbbf24';
+    return (
+      <svg width={size} height={size} viewBox="0 0 64 64" fill="none" className={className} aria-hidden="true">
+        <ellipse cx="32" cy="40" rx="20" ry="9" fill="#e2e8f0" stroke="#1e293b" strokeWidth="1.8" />
+        <ellipse cx="32" cy="36" rx="14" ry="7" fill={bowlCol} stroke="#451a03" strokeWidth="1.5" />
+        <circle cx="28" cy="34" r="3" fill="#fef08a" opacity="0.85" />
+        <circle cx="36" cy="36" r="2.4" fill="#86efac" />
+        <path d="M25 22 C24 17 28 16 26 11" stroke="#fde68a" strokeWidth="2" strokeLinecap="round" opacity="0.85" />
+        <path d="M36 22 C35 17 39 16 37 11" stroke="#fde68a" strokeWidth="2" strokeLinecap="round" opacity="0.85" />
       </svg>
     );
   }

@@ -20,6 +20,18 @@ service cloud.firestore {
       return id is string && id.matches('^[a-zA-Z0-9_-]{1,40}$');
     }
 
+    function isValidFriendDocId(id) {
+      return id is string && id.matches('^[a-zA-Z0-9_-]{1,80}$');
+    }
+
+    function isValidAccountKey(key) {
+      return key is string && key.matches('^(fb|naver):[a-zA-Z0-9_-]{4,64}$');
+    }
+
+    function isValidFriendCode(code) {
+      return code is string && code.matches('^AP-[A-Z0-9]{6}$');
+    }
+
     function isValidRoomCode(code) {
       return code is string && code.matches('^[a-zA-Z0-9_-]{1,28}$');
     }
@@ -57,6 +69,49 @@ service cloud.firestore {
              data.directConnect is bool &&
              data.playedAt is number && data.playedAt >= 0 &&
              data.createdAt is timestamp;
+    }
+
+    function isValidUserFriend(data, userId, friendDocId) {
+      return data.keys().hasAll(['id', 'ownerId', 'friendKey', 'friendCode', 'nickname', 'avatarData', 'createdAt', 'updatedAt']) &&
+             data.keys().hasOnly(['id', 'ownerId', 'friendKey', 'friendCode', 'nickname', 'avatarData', 'createdAt', 'updatedAt']) &&
+             data.id is string && data.id == friendDocId &&
+             data.ownerId is string && data.ownerId == userId &&
+             isValidAccountKey(data.friendKey) &&
+             isValidFriendCode(data.friendCode) &&
+             data.nickname is string && data.nickname.size() >= 1 && data.nickname.size() <= 20 &&
+             data.avatarData is string && data.avatarData.size() <= 500 &&
+             data.createdAt is timestamp &&
+             data.updatedAt is timestamp;
+    }
+
+    function isValidPublicFriendProfile(data, userId) {
+      return data.keys().hasAll(['uid', 'playerKey', 'friendCode', 'nickname', 'nicknameLower', 'avatarUrl', 'updatedAt']) &&
+             data.keys().hasOnly(['uid', 'playerKey', 'friendCode', 'nickname', 'nicknameLower', 'avatarUrl', 'updatedAt']) &&
+             data.uid is string && data.uid == userId &&
+             data.playerKey is string && data.playerKey == ('fb:' + userId) &&
+             isValidFriendCode(data.friendCode) &&
+             data.nickname is string && data.nickname.size() >= 1 && data.nickname.size() <= 20 &&
+             data.nicknameLower is string && data.nicknameLower.size() >= 1 && data.nicknameLower.size() <= 20 &&
+             data.avatarUrl is string && data.avatarUrl.size() <= 500 &&
+             data.updatedAt is timestamp;
+    }
+
+    function isValidCloudFriendRequest(data, requestId) {
+      return data.keys().hasAll(['id', 'fromUid', 'fromKey', 'fromCode', 'fromNickname', 'toUid', 'toKey', 'toCode', 'toNickname', 'status', 'createdAt', 'updatedAt']) &&
+             data.keys().hasOnly(['id', 'fromUid', 'fromKey', 'fromCode', 'fromNickname', 'toUid', 'toKey', 'toCode', 'toNickname', 'status', 'createdAt', 'updatedAt']) &&
+             data.id is string && data.id == requestId &&
+             isValidId(data.fromUid) &&
+             isValidId(data.toUid) &&
+             data.fromUid != data.toUid &&
+             data.fromKey is string && data.fromKey == ('fb:' + data.fromUid) &&
+             data.toKey is string && data.toKey == ('fb:' + data.toUid) &&
+             isValidFriendCode(data.fromCode) &&
+             isValidFriendCode(data.toCode) &&
+             data.fromNickname is string && data.fromNickname.size() >= 1 && data.fromNickname.size() <= 20 &&
+             data.toNickname is string && data.toNickname.size() >= 1 && data.toNickname.size() <= 20 &&
+             data.status is string && data.status in ['pending', 'accepted', 'declined'] &&
+             data.createdAt is timestamp &&
+             data.updatedAt is timestamp;
     }
 
     // ===============================================================
@@ -126,6 +181,83 @@ service cloud.firestore {
                          request.resource.data.createdAt == resource.data.createdAt;
         allow delete: if isOwner(userId) && isValidId(userId) && isValidId(historyId);
       }
+
+      // Confirmed Friends (/users/{userId}/friends/{friendDocId})
+      match /friends/{friendDocId} {
+        allow get, list: if isOwner(userId) && isValidId(userId);
+        allow create: if isOwner(userId) &&
+                         isValidId(userId) &&
+                         isValidFriendDocId(friendDocId) &&
+                         isValidUserFriend(request.resource.data, userId, friendDocId) &&
+                         request.resource.data.createdAt == request.time &&
+                         request.resource.data.updatedAt == request.time;
+        allow update: if isOwner(userId) &&
+                         isValidId(userId) &&
+                         isValidFriendDocId(friendDocId) &&
+                         isValidUserFriend(request.resource.data, userId, friendDocId) &&
+                         request.resource.data.diff(resource.data).affectedKeys().hasOnly(['nickname', 'friendCode', 'avatarData', 'updatedAt']) &&
+                         request.resource.data.id == resource.data.id &&
+                         request.resource.data.ownerId == resource.data.ownerId &&
+                         request.resource.data.friendKey == resource.data.friendKey &&
+                         request.resource.data.createdAt == resource.data.createdAt &&
+                         request.resource.data.updatedAt == request.time;
+        allow delete: if isOwner(userId) && isValidId(userId) && isValidFriendDocId(friendDocId);
+      }
+    }
+
+    // ===============================================================
+    // Public Friend Search Directory (/publicProfiles/{userId}) - Non-PII only
+    // ===============================================================
+    match /publicProfiles/{userId} {
+      allow get: if isAuthenticated() && isValidId(userId);
+      allow list: if isAuthenticated();
+      allow create: if isOwner(userId) &&
+                       isValidId(userId) &&
+                       isValidPublicFriendProfile(request.resource.data, userId) &&
+                       request.resource.data.updatedAt == request.time;
+      allow update: if isOwner(userId) &&
+                       isValidId(userId) &&
+                       isValidPublicFriendProfile(request.resource.data, userId) &&
+                       request.resource.data.diff(resource.data).affectedKeys().hasOnly(['friendCode', 'nickname', 'nicknameLower', 'avatarUrl', 'updatedAt']) &&
+                       request.resource.data.uid == resource.data.uid &&
+                       request.resource.data.playerKey == resource.data.playerKey &&
+                       request.resource.data.updatedAt == request.time;
+      allow delete: if isOwner(userId) && isValidId(userId);
+    }
+
+    // ===============================================================
+    // Cross-Instance Friend Requests (/friendRequests/{requestId})
+    // ===============================================================
+    match /friendRequests/{requestId} {
+      allow get, list: if isAuthenticated() &&
+                          (resource.data.fromUid == request.auth.uid || resource.data.toUid == request.auth.uid);
+      allow create: if isAuthenticated() &&
+                       isValidFriendDocId(requestId) &&
+                       isValidCloudFriendRequest(request.resource.data, requestId) &&
+                       request.resource.data.fromUid == request.auth.uid &&
+                       request.resource.data.status == 'pending' &&
+                       request.resource.data.createdAt == request.time &&
+                       request.resource.data.updatedAt == request.time;
+      allow update: if isAuthenticated() &&
+                       isValidFriendDocId(requestId) &&
+                       isValidCloudFriendRequest(request.resource.data, requestId) &&
+                       request.resource.data.id == resource.data.id &&
+                       request.resource.data.fromUid == resource.data.fromUid &&
+                       request.resource.data.toUid == resource.data.toUid &&
+                       request.resource.data.fromKey == resource.data.fromKey &&
+                       request.resource.data.toKey == resource.data.toKey &&
+                       request.resource.data.fromCode == resource.data.fromCode &&
+                       request.resource.data.toCode == resource.data.toCode &&
+                       request.resource.data.createdAt == resource.data.createdAt &&
+                       request.resource.data.updatedAt == request.time &&
+                       ((resource.data.toUid == request.auth.uid &&
+                         request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'updatedAt']) &&
+                         request.resource.data.status in ['accepted', 'declined']) ||
+                        (resource.data.fromUid == request.auth.uid &&
+                         request.resource.data.diff(resource.data).affectedKeys().hasOnly(['fromNickname', 'status', 'updatedAt']) &&
+                         request.resource.data.status == 'pending'));
+      allow delete: if isAuthenticated() &&
+                       (resource.data.fromUid == request.auth.uid || resource.data.toUid == request.auth.uid);
     }
   }
 }

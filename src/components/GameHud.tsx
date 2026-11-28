@@ -1,8 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import {
-  Gamepad2,
   Volume2,
-  VolumeX,
   Pause,
   ChevronDown,
   ChevronUp,
@@ -60,8 +58,6 @@ import {
   ArrowUpDown,
   MapPin,
   Sofa,
-  Users,
-  Link2,
   Wrench,
   ShieldCheck,
   Crosshair,
@@ -70,27 +66,35 @@ import {
   Waves,
   ShieldAlert,
   Settings,
-  WifiOff,
-  Map as MapIcon,
   Utensils,
   Apple,
-  Camera,
   Maximize2,
   Minimize2,
   Calendar,
   Clock,
+  Feather,
+  Droplets,
+  ChefHat,
+  User,
+  Map as MapIcon,
+  Server,
+  MessageCircle,
 } from 'lucide-react';
 import {
   ALL_CREATIVE_HOTBAR_OPTIONS,
+  AnySkillId,
   ArmorId,
   ARMORS_CATALOG,
+  CLASS_ADVANCEMENT_CATALOG,
   DailyQuestId,
+  EffectiveSkillSlotHud,
   ELEMENT_META,
   EmoteId,
   EMOTES_CATALOG,
   FloatingFeedback,
   FOOD_CATALOG,
   FoodId,
+  getAnySkillSpec,
   getClassSkillsCatalog,
   getClassSpec,
   getHotbarOptionMeta,
@@ -109,20 +113,23 @@ import {
   HousingStageId,
   HudSnapshot,
   Inventory,
+  MapPing,
+  MapPingKind,
   MATERIAL_ITEMS_CATALOG,
   MaterialItemId,
+  MinimapEntity,
   QuestId,
+  SEED_CATALOG,
+  SeedId,
   SPAWN_EGGS_CATALOG,
   SpawnEggId,
   TimePreset,
   TRIAL_TOWER_FLOORS,
-  WarriorSkillId,
   WeaponId,
   WEAPONS_CATALOG,
   WeatherKind,
   WORLD_TIERS,
 } from '../game/types';
-import { formatSavedTime } from '../game/saveSystem';
 import { MobileUiScale } from '../game/userConfig';
 import { WorkshopTab } from './WorkshopModal';
 import { WeatherScreenOverlay } from './WeatherScreenOverlay';
@@ -137,14 +144,15 @@ interface GameHudProps {
   onToggleQuestLog: () => void;
   onToggleEmoteWheel: () => void;
   onToggleMastery: () => void;
-  onCastSkill: (skillId: WarriorSkillId) => void;
+  onCastSkill: (skillId: AnySkillId) => void;
+  onTriggerSkillSlot?: (slotIndex: number) => void;
+  onDismissSummon?: (index?: number) => void;
   onTriggerEmote: (id: EmoteId) => void;
   onCancelEmote: () => void;
   onClaimQuest: (id: QuestId) => void;
   onClaimDailyQuest: (id: DailyQuestId) => void;
   onClaimDailyAllClear: () => void;
   onToggleBgm: () => void;
-  onToggleMute: () => void;
   onPause: () => void;
   onInteract: () => void;
   onActivateHotbarSlot: (slotIndex: number) => void;
@@ -178,27 +186,37 @@ interface GameHudProps {
   onResetHousingHeight: () => void;
   onDuplicateHouse: () => void;
   onRepairHouse: () => void;
-  onGetShareUrl: () => string;
   onSetPlayerName: (name: string) => void;
   onJoinRoom: (roomId: string) => void;
   mobileTouchEnabled: boolean;
-  onToggleMobileTouch: () => void;
+  minimapOpen: boolean;
   onSaveGame: () => void;
   onOpenTrialTower: () => void;
   onStartTrialFloor: (floor: number) => void;
   onExitTrialTower: () => void;
-  isOnline: boolean;
+  onExitWaterfallCavern?: () => void;
   showFps: boolean;
   mobileUiScale: MobileUiScale;
   profileAvatarUrl?: string;
-  profileAvatarKind?: 'preset' | 'google' | 'upload';
+  profileAvatarKind?: 'none' | 'preset' | 'google' | 'naver' | 'upload';
   onOpenSettings: () => void;
-  onOpenMultiplayer: () => void;
   onOpenProfile: () => void;
   onEatFood: (foodId?: FoodId) => void;
   onSelectFood: (foodId: FoodId) => void;
-  onCycleCameraMode: () => void;
   onToggleFullscreen: () => void;
+  onToggleCameraLock?: () => void;
+  worldMapOpen?: boolean;
+  onToggleWorldMap?: () => void;
+  onPlaceMapPing?: (kind: MapPingKind, x?: number, z?: number) => void;
+  onPlantFarmSeed?: (tileId: string, seedId: SeedId) => void;
+  onWaterFarmTile?: (tileId: string) => void;
+  onHarvestFarmTile?: (tileId: string) => void;
+  onOpenMultiplayer?: () => void;
+  archiTalkAdded?: boolean;
+  archiTalkUnreadCount?: number;
+  archiTalkHasActiveCall?: boolean;
+  onOpenArchiTalk?: () => void;
+  onDockCollapsedChange?: (collapsed: boolean) => void;
 }
 
 const TIME_PRESETS: Array<{ id: TimePreset; label: string }> = [
@@ -216,6 +234,329 @@ const WEATHER_OPTIONS: Array<{ id: WeatherKind; label: string }> = [
   { id: 'fog', label: '안개' },
 ];
 
+interface MinimapLayerFilters {
+  resources: boolean;
+  saplings: boolean;
+  combat: boolean;
+  housing: boolean;
+}
+
+interface MinimapSvgLayerProps {
+  mapSize: number;
+  mapHalf: number;
+  mapScale: number;
+  playerX: number;
+  playerZ: number;
+  playerYaw: number;
+  worldRadius: number;
+  minimapEntities: MinimapEntity[];
+  minimapLayers: MinimapLayerFilters;
+  mapPings?: MapPing[];
+}
+
+const MinimapSvgLayer: React.FC<MinimapSvgLayerProps> = React.memo(
+  ({
+    mapSize,
+    mapHalf,
+    mapScale,
+    playerX,
+    playerZ,
+    playerYaw,
+    worldRadius,
+    minimapEntities,
+    minimapLayers,
+    mapPings = [],
+  }) => {
+    const lakeX = mapHalf + (20.0 - playerX) * mapScale;
+    const lakeZ = mapHalf + (20.0 - playerZ) * mapScale;
+    const showLake = Math.hypot(lakeX - mapHalf, lakeZ - mapHalf) <= mapHalf + 12;
+    const nowMs = Date.now();
+
+    return (
+      <svg width={mapSize} height={mapSize} viewBox={`0 0 ${mapSize} ${mapSize}`}>
+        {/* Subtle Cardinal Crosshairs & Range Rings */}
+        <line x1={mapHalf} y1={10} x2={mapHalf} y2={mapSize - 10} stroke="rgba(255,255,255,0.05)" strokeWidth="1" />
+        <line x1={10} y1={mapHalf} x2={mapSize - 10} y2={mapHalf} stroke="rgba(255,255,255,0.05)" strokeWidth="1" />
+        <circle cx={mapHalf} cy={mapHalf} r={mapHalf * 0.52} fill="none" stroke="rgba(255,255,255,0.06)" strokeWidth="1" />
+        <circle
+          cx={mapHalf - playerX * mapScale}
+          cy={mapHalf - playerZ * mapScale}
+          r={worldRadius * mapScale}
+          fill="rgba(98, 229, 255, 0.045)"
+          stroke="rgba(98, 229, 255, 0.42)"
+          strokeWidth="1.2"
+          strokeDasharray="3 2"
+        />
+        {showLake && (
+          <ellipse
+            cx={lakeX}
+            cy={lakeZ}
+            rx={11.5 * mapScale}
+            ry={9.8 * mapScale}
+            fill="rgba(56, 189, 248, 0.28)"
+            stroke="rgba(125, 211, 252, 0.45)"
+            strokeWidth="0.7"
+          />
+        )}
+
+        {/* Pass 1: Claimed Land Plots (underlay) */}
+        {minimapLayers.housing &&
+          minimapEntities.map((e) => {
+            if (e.kind !== 'plot') return null;
+            const mx = mapHalf + (e.x - playerX) * mapScale;
+            const mz = mapHalf + (e.z - playerZ) * mapScale;
+            const rPx = Math.max(6, (e.radius ?? 9) * mapScale);
+            if (Math.hypot(mx - mapHalf, mz - mapHalf) > mapHalf + rPx) return null;
+            return (
+              <circle
+                key={e.id}
+                cx={mx}
+                cy={mz}
+                r={rPx}
+                fill="rgba(56, 242, 200, 0.12)"
+                stroke="#38f2c8"
+                strokeWidth={1}
+                strokeDasharray="2.5 1.8"
+              />
+            );
+          })}
+
+        {/* Pass 2: Resources, Saplings, Housing, Monsters & Bosses */}
+        {minimapEntities.map((e) => {
+          if (e.kind === 'plot') return null;
+          const mx = mapHalf + (e.x - playerX) * mapScale;
+          const mz = mapHalf + (e.z - playerZ) * mapScale;
+          if (Math.hypot(mx - mapHalf, mz - mapHalf) > mapHalf - 4) return null;
+          if (
+            !e.active &&
+            e.kind !== 'landmark' &&
+            e.kind !== 'frontier' &&
+            e.kind !== 'trial_tower' &&
+            e.kind !== 'sapling'
+          ) {
+            return null;
+          }
+
+          if (
+            (e.kind === 'tree' || e.kind === 'rock' || e.kind === 'iron' || e.kind === 'crystal') &&
+            !minimapLayers.resources
+          ) {
+            return null;
+          }
+          if (e.kind === 'sapling' && !minimapLayers.saplings) return null;
+          if ((e.kind === 'monster' || e.kind === 'undead' || e.kind === 'boss') && !minimapLayers.combat) {
+            return null;
+          }
+          if ((e.kind === 'housing' || e.kind === 'other_housing') && !minimapLayers.housing) {
+            return null;
+          }
+
+          if (e.kind === 'tree') {
+            return (
+              <polygon
+                key={e.id}
+                points={`${mx},${mz - 3.3} ${mx + 2.7},${mz + 2.2} ${mx - 2.7},${mz + 2.2}`}
+                fill="#4ade80"
+                stroke="#14532d"
+                strokeWidth={0.7}
+              />
+            );
+          }
+
+          if (e.kind === 'sapling') {
+            return (
+              <g key={e.id} transform={`translate(${mx}, ${mz})`}>
+                <circle cx={0} cy={0} r={4.2} fill="rgba(163, 230, 53, 0.22)" />
+                <line x1={0} y1={2.6} x2={0} y2={-1.2} stroke="#bef264" strokeWidth={1.1} strokeLinecap="round" />
+                <ellipse cx={-2} cy={-1.4} rx={1.9} ry={1.1} transform="rotate(-28 -2 -1.4)" fill="#a3e635" />
+                <ellipse cx={2} cy={-1.4} rx={1.9} ry={1.1} transform="rotate(28 2 -1.4)" fill="#84cc16" />
+              </g>
+            );
+          }
+
+          if (e.kind === 'rock') {
+            return (
+              <polygon
+                key={e.id}
+                points={`${mx - 2.5},${mz + 1.8} ${mx - 2.8},${mz - 0.7} ${mx - 0.3},${mz - 2.5} ${mx + 2.5},${mz - 0.8} ${mx + 2.2},${mz + 1.8}`}
+                fill="#cbd5e1"
+                stroke="#334155"
+                strokeWidth={0.7}
+              />
+            );
+          }
+
+          if (e.kind === 'iron') {
+            return (
+              <polygon
+                key={e.id}
+                points={`${mx},${mz - 3} ${mx + 2.6},${mz} ${mx},${mz + 3} ${mx - 2.6},${mz}`}
+                fill="#93c5fd"
+                stroke="#1e3a8a"
+                strokeWidth={0.7}
+              />
+            );
+          }
+
+          if (e.kind === 'crystal') {
+            return (
+              <polygon
+                key={e.id}
+                points={`${mx},${mz - 3.6} ${mx + 2.2},${mz - 0.4} ${mx},${mz + 3.4} ${mx - 2.2},${mz - 0.4}`}
+                fill="#38bdf8"
+                stroke="#e0f2fe"
+                strokeWidth={0.7}
+              />
+            );
+          }
+
+          if (e.kind === 'undead') {
+            return (
+              <polygon
+                key={e.id}
+                points={`${mx},${mz - 3.9} ${mx + 3.5},${mz} ${mx},${mz + 3.9} ${mx - 3.5},${mz}`}
+                fill="#a855f7"
+                stroke="#34f5c5"
+                strokeWidth={0.95}
+              />
+            );
+          }
+
+          if (e.kind === 'boss') {
+            return (
+              <polygon
+                key={e.id}
+                points={`${mx},${mz - 5.2} ${mx + 4.8},${mz} ${mx},${mz + 5.2} ${mx - 4.8},${mz}`}
+                fill="#ef4444"
+                stroke="#fde047"
+                strokeWidth={1.2}
+              />
+            );
+          }
+
+          if (e.kind === 'housing') {
+            return (
+              <rect
+                key={e.id}
+                x={mx - 2.4}
+                y={mz - 2.4}
+                width={4.8}
+                height={4.8}
+                rx={0.8}
+                fill="#38f2c8"
+                stroke="#0d1922"
+                strokeWidth={0.7}
+              />
+            );
+          }
+
+          if (e.kind === 'other_housing') {
+            return (
+              <g key={e.id} transform={`translate(${mx}, ${mz})`}>
+                <polygon points="0,-4.2 3.8,-0.8 -3.8,-0.8" fill="#c084fc" stroke="#3b0764" strokeWidth={0.6} />
+                <rect x={-2.8} y={-0.9} width={5.6} height={4} fill="#a855f7" stroke="#3b0764" strokeWidth={0.6} />
+              </g>
+            );
+          }
+
+          if (e.kind === 'remote_player') {
+            const cls = getClassSpec(e.playerClass || 'warrior');
+            const rotDeg =
+              typeof e.yaw === 'number' ? (-e.yaw * 180) / Math.PI + 180 : 0;
+            const moving = (e.speed ?? 0) > 0.25;
+            return (
+              <g key={e.id} transform={`translate(${mx}, ${mz})`}>
+                {moving && (
+                  <circle
+                    cx={0}
+                    cy={0}
+                    r={6.4}
+                    fill="none"
+                    stroke={cls.accentHex}
+                    strokeOpacity={0.55}
+                    strokeWidth={0.9}
+                  />
+                )}
+                <g transform={`rotate(${rotDeg})`}>
+                  <polygon
+                    points="0,-5 3.6,3.8 0,1.8 -3.6,3.8"
+                    fill={cls.accentHex}
+                    stroke="#0b111a"
+                    strokeWidth={0.8}
+                  />
+                </g>
+              </g>
+            );
+          }
+
+          if (e.kind === 'trial_tower') {
+            return (
+              <g key={e.id} transform={`translate(${mx}, ${mz})`}>
+                <polygon
+                  points="0,-5.4 3.4,1.2 0,4.6 -3.4,1.2"
+                  fill="#62e5ff"
+                  stroke="#fde047"
+                  strokeWidth={1.0}
+                />
+              </g>
+            );
+          }
+
+          const fill =
+            e.kind === 'monster'
+              ? '#f87171'
+              : e.kind === 'frontier'
+                ? '#62e5ff'
+                : e.kind === 'landmark'
+                  ? '#f59e0b'
+                  : '#fde047';
+          const r = e.kind === 'frontier' || e.kind === 'landmark' ? 3.0 : 2.3;
+          return <circle key={e.id} cx={mx} cy={mz} r={r} fill={fill} />;
+        })}
+
+        {/* Shared Map Pings (clamped to radar rim if far away) */}
+        {mapPings
+          .filter((p) => p.expiresAt > nowMs)
+          .map((p) => {
+            const rawDx = (p.x - playerX) * mapScale;
+            const rawDz = (p.z - playerZ) * mapScale;
+            const dist = Math.hypot(rawDx, rawDz);
+            const maxR = mapHalf - 6;
+            const scale = dist > maxR && dist > 0.001 ? maxR / dist : 1;
+            const px = mapHalf + rawDx * scale;
+            const pz = mapHalf + rawDz * scale;
+            const isDanger = p.kind === 'danger';
+            return (
+              <g key={p.id} transform={`translate(${px}, ${pz})`}>
+                <circle
+                  cx={0}
+                  cy={0}
+                  r={6.2}
+                  fill={isDanger ? 'rgba(239, 68, 68, 0.28)' : 'rgba(56, 189, 248, 0.28)'}
+                  stroke={isDanger ? '#f87171' : '#38bdf8'}
+                  strokeWidth={1}
+                />
+                <circle
+                  cx={0}
+                  cy={0}
+                  r={2.8}
+                  fill={isDanger ? '#ef4444' : '#0ea5e9'}
+                  stroke="#ffffff"
+                  strokeWidth={0.8}
+                />
+              </g>
+            );
+          })}
+
+        {/* Player Arrow */}
+        <g transform={`translate(${mapHalf}, ${mapHalf}) rotate(${(-playerYaw * 180) / Math.PI + 180})`}>
+          <polygon points="0,-5.8 4.1,4.2 0,2 -4.1,4.2" fill="#f7f3ea" stroke="#0f172a" strokeWidth={0.6} />
+        </g>
+      </svg>
+    );
+  },
+);
+
 export const GameHud: React.FC<GameHudProps> = ({
   hud,
   feedbacks,
@@ -227,13 +568,14 @@ export const GameHud: React.FC<GameHudProps> = ({
   onToggleEmoteWheel,
   onToggleMastery,
   onCastSkill,
+  onTriggerSkillSlot,
+  onDismissSummon,
   onTriggerEmote,
   onCancelEmote,
   onClaimQuest,
   onClaimDailyQuest,
   onClaimDailyAllClear,
   onToggleBgm,
-  onToggleMute,
   onPause,
   onInteract,
   onActivateHotbarSlot,
@@ -267,36 +609,46 @@ export const GameHud: React.FC<GameHudProps> = ({
   onResetHousingHeight,
   onDuplicateHouse,
   onRepairHouse,
-  onGetShareUrl,
   onSetPlayerName,
   onJoinRoom,
   mobileTouchEnabled,
-  onToggleMobileTouch,
+  minimapOpen,
   onSaveGame,
   onOpenTrialTower,
   onStartTrialFloor,
   onExitTrialTower,
-  isOnline,
+  onExitWaterfallCavern,
   showFps,
   mobileUiScale,
   profileAvatarUrl,
   profileAvatarKind,
   onOpenSettings,
-  onOpenMultiplayer,
   onOpenProfile,
   onEatFood,
   onSelectFood,
-  onCycleCameraMode,
   onToggleFullscreen,
+  onToggleCameraLock,
+  worldMapOpen = false,
+  onToggleWorldMap,
+  onPlaceMapPing,
+  onPlantFarmSeed,
+  onWaterFarmTile,
+  onHarvestFarmTile,
+  onOpenMultiplayer,
+  archiTalkAdded = false,
+  archiTalkUnreadCount = 0,
+  archiTalkHasActiveCall = false,
+  onOpenArchiTalk,
+  onDockCollapsedChange,
 }) => {
+  const [viewportWidth, setViewportWidth] = useState<number>(
+    () => (typeof window !== 'undefined' ? window.innerWidth : 1024),
+  );
   const [isCompactViewport, setIsCompactViewport] = useState<boolean>(
     () => typeof window !== 'undefined' && window.innerWidth < 768,
   );
   const [dockCollapsed, setDockCollapsed] = useState<boolean>(
     () => typeof window !== 'undefined' && window.innerWidth < 820,
-  );
-  const [minimapOpen, setMinimapOpen] = useState<boolean>(
-    () => typeof window !== 'undefined' && window.innerWidth >= 768,
   );
   const [envDrawerOpen, setEnvDrawerOpen] = useState(false);
   const [foodPickerOpen, setFoodPickerOpen] = useState(false);
@@ -330,7 +682,6 @@ export const GameHud: React.FC<GameHudProps> = ({
   const [avatarFailed, setAvatarFailed] = useState(false);
   const [showAllPieces, setShowAllPieces] = useState(false);
   const [minimapWide, setMinimapWide] = useState(false);
-  const [linkCopied, setLinkCopied] = useState(false);
   const [minimapLayers, setMinimapLayers] = useState({
     resources: true,
     saplings: true,
@@ -343,46 +694,26 @@ export const GameHud: React.FC<GameHudProps> = ({
   const isCreative = hud.gameMode === 'creative';
 
   useEffect(() => {
+    onDockCollapsedChange?.(dockCollapsed);
+  }, [dockCollapsed, onDockCollapsedChange]);
+
+  useEffect(() => {
     const onResize = () => {
-      const narrow = window.innerWidth < 768;
-      setIsCompactViewport(narrow);
+      const w = window.innerWidth;
+      setViewportWidth(w);
+      setIsCompactViewport(w < 768);
     };
     window.addEventListener('resize', onResize);
-    return () => window.removeEventListener('resize', onResize);
+    window.addEventListener('orientationchange', onResize);
+    return () => {
+      window.removeEventListener('resize', onResize);
+      window.removeEventListener('orientationchange', onResize);
+    };
   }, []);
 
   useEffect(() => {
     setAvatarFailed(false);
   }, [hud.playerClass, profileAvatarUrl]);
-
-  const handleCopyShareLink = () => {
-    const shareUrl = onGetShareUrl();
-    const markCopied = () => {
-      setLinkCopied(true);
-      window.setTimeout(() => setLinkCopied(false), 2200);
-    };
-    const fallbackCopy = () => {
-      try {
-        const ta = document.createElement('textarea');
-        ta.value = shareUrl;
-        ta.setAttribute('readonly', '');
-        ta.style.position = 'fixed';
-        ta.style.opacity = '0';
-        document.body.appendChild(ta);
-        ta.select();
-        document.execCommand('copy');
-        document.body.removeChild(ta);
-        markCopied();
-      } catch {
-        // Clipboard unavailable in restricted context
-      }
-    };
-    if (navigator.clipboard && navigator.clipboard.writeText) {
-      navigator.clipboard.writeText(shareUrl).then(markCopied).catch(fallbackCopy);
-    } else {
-      fallbackCopy();
-    }
-  };
 
   const hpPct = Math.round((hud.hp / Math.max(hud.maxHp, 1)) * 100);
   const staminaPct = Math.round((hud.stamina / Math.max(hud.maxStamina, 1)) * 100);
@@ -392,12 +723,6 @@ export const GameHud: React.FC<GameHudProps> = ({
   const selectedFoodSpec =
     FOOD_CATALOG.find((f) => f.id === hud.selectedFood) || FOOD_CATALOG[0];
   const selectedFoodCount = hud.inventory[selectedFoodSpec.id] ?? 0;
-  const cameraModeShortLabel =
-    hud.cameraMode === 'first'
-      ? '1인칭'
-      : hud.cameraMode === 'third_front'
-        ? '전면'
-        : '후면';
 
   const equippedSpec =
     WEAPONS_CATALOG.find((w) => w.id === hud.equippedWeapon) || WEAPONS_CATALOG[0];
@@ -420,34 +745,6 @@ export const GameHud: React.FC<GameHudProps> = ({
   const classSpec = getClassSpec(hud.playerClass);
   const classSkills = getClassSkillsCatalog(hud.playerClass);
   const buffSkillSpec = classSkills.find((s) => s.id === 'warcry') || classSkills[3];
-
-  const canForgeSomething =
-    WEAPONS_CATALOG.some((w) => {
-      if (w.classId && w.classId !== hud.playerClass) return false;
-      if (hud.ownedWeapons.includes(w.id)) return false;
-      return (
-        hud.inventory.wood >= (w.cost.wood ?? 0) &&
-        hud.inventory.stone >= (w.cost.stone ?? 0) &&
-        hud.inventory.iron >= (w.cost.iron ?? 0) &&
-        hud.inventory.crystal >= (w.cost.crystal ?? 0) &&
-        hud.inventory.leather >= (w.cost.leather ?? 0) &&
-        hud.inventory.fang >= (w.cost.fang ?? 0) &&
-        hud.inventory.essence >= (w.cost.essence ?? 0)
-      );
-    }) ||
-    ARMORS_CATALOG.some((a) => {
-      if (a.classId && a.classId !== hud.playerClass) return false;
-      if (hud.ownedArmors.includes(a.id)) return false;
-      return (
-        hud.inventory.wood >= (a.cost.wood ?? 0) &&
-        hud.inventory.stone >= (a.cost.stone ?? 0) &&
-        hud.inventory.iron >= (a.cost.iron ?? 0) &&
-        hud.inventory.crystal >= (a.cost.crystal ?? 0) &&
-        hud.inventory.leather >= (a.cost.leather ?? 0) &&
-        hud.inventory.fang >= (a.cost.fang ?? 0) &&
-        hud.inventory.essence >= (a.cost.essence ?? 0)
-      );
-    });
 
   const mapSize = isCompactViewport ? 94 : 132;
   const mapHalf = mapSize / 2;
@@ -581,6 +878,24 @@ export const GameHud: React.FC<GameHudProps> = ({
         return <Zap className={`w-4 h-4 text-[#4ade80] ${dim}`} />;
       case 'weapon:eclipse_dagger':
         return <Zap className={`w-4 h-4 text-[#38bdf8] ${dim}`} />;
+      case 'weapon:cloth_wraps':
+        return <Flame className={`w-4 h-4 text-[#fca5a5] ${dim}`} />;
+      case 'weapon:iron_knuckles':
+        return <Flame className={`w-4 h-4 text-[#fb923c] ${dim}`} />;
+      case 'weapon:dragon_fist_wraps':
+        return <Flame className={`w-4 h-4 text-[#fbbf24] ${dim}`} />;
+      case 'weapon:arcane_rune_sword':
+        return <Sword className={`w-4 h-4 text-[#38bdf8] ${dim}`} />;
+      case 'weapon:astral_spellblade':
+        return <Sword className={`w-4 h-4 text-[#60a5fa] ${dim}`} />;
+      case 'weapon:sovereign_magic_sword':
+        return <Sword className={`w-4 h-4 text-[#22d3ee] ${dim}`} />;
+      case 'weapon:soul_flame_staff':
+        return <Wand2 className={`w-4 h-4 text-[#a855f7] ${dim}`} />;
+      case 'weapon:phantom_pact_staff':
+        return <Wand2 className={`w-4 h-4 text-[#c084fc] ${dim}`} />;
+      case 'weapon:abyssal_sovereign_staff':
+        return <Wand2 className={`w-4 h-4 text-[#e879f9] ${dim}`} />;
       case 'action:sapling':
         return <Sprout className="w-4 h-4 text-[#86efac]" />;
       case 'action:lantern':
@@ -666,8 +981,8 @@ export const GameHud: React.FC<GameHudProps> = ({
         tone: isCreative || shown >= 1 ? 'text-[#fdba74]' : 'text-[#94a3b8]',
       };
     }
-    if (itemId === 'action:forge' && canForgeSomething) {
-      return { text: 'NEW', tone: 'text-[#fbbf24]' };
+    if (itemId === 'action:forge') {
+      return { text: '작업대', tone: 'text-[#fbbf24]' };
     }
     if (itemId === 'action:housing' && hud.housing.placedCount > 0) {
       return { text: `${hud.housing.placedCount}`, tone: 'text-[#38f2c8]' };
@@ -737,9 +1052,27 @@ export const GameHud: React.FC<GameHudProps> = ({
         />
       )}
       <div className="fixed inset-0 z-10 pointer-events-none select-none">
-      {/* TOP-LEFT: Compact Character Plate (Responsive for PC & Mobile) */}
+      {/* ACTION RPG CAMERA LOCK CENTER RETICLE */}
+      {hud.phase === 'playing' && hud.cameraLocked && (
+        <div
+          aria-hidden="true"
+          className="fixed left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 pointer-events-none z-20 flex flex-col items-center justify-center"
+        >
+          <div className="relative w-7 h-7">
+            <span className="absolute left-1/2 top-0 -translate-x-1/2 w-[2px] h-2 rounded-full bg-[#67e8f9] shadow-[0_0_6px_rgba(0,0,0,0.95)]" />
+            <span className="absolute left-1/2 bottom-0 -translate-x-1/2 w-[2px] h-2 rounded-full bg-[#67e8f9] shadow-[0_0_6px_rgba(0,0,0,0.95)]" />
+            <span className="absolute top-1/2 left-0 -translate-y-1/2 h-[2px] w-2 rounded-full bg-[#67e8f9] shadow-[0_0_6px_rgba(0,0,0,0.95)]" />
+            <span className="absolute top-1/2 right-0 -translate-y-1/2 h-[2px] w-2 rounded-full bg-[#67e8f9] shadow-[0_0_6px_rgba(0,0,0,0.95)]" />
+            <span className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 w-1.5 h-1.5 rounded-full bg-[#fde047] ring-1 ring-black/80" />
+          </div>
+          <span className="mt-1 px-1.5 py-[1px] rounded bg-[#0a121c]/82 border border-[#67e8f9]/35 text-[9px] font-semibold text-[#bae6fd] whitespace-nowrap">
+            화면고정 ON
+          </span>
+        </div>
+      )}
+      {/* TOP-LEFT: Action RPG Hero Status Plate */}
       <div
-        className="absolute flex items-center gap-2 sm:gap-3 px-2.5 py-1.5 sm:px-3.5 sm:py-2.5 rounded-xl bg-[#0d1219]/88 border border-white/14 shadow-lg pointer-events-auto max-w-[48vw] sm:max-w-none"
+        className="absolute flex items-center gap-2 sm:gap-3 px-2.5 py-1.5 sm:px-3.5 sm:py-2.5 rounded-xl rpg-hud-panel rpg-hud-gold-rim pointer-events-auto max-w-[48vw] sm:max-w-none"
         style={{
           top: 'max(8px, env(safe-area-inset-top, 0px))',
           left: 'max(8px, env(safe-area-inset-left, 0px))',
@@ -749,12 +1082,14 @@ export const GameHud: React.FC<GameHudProps> = ({
           type="button"
           onClick={onOpenProfile}
           title="프로필 및 닉네임 설정 열기"
-          className="relative w-8 h-8 sm:w-12 sm:h-12 rounded-lg overflow-hidden border bg-[#f5efe4] shrink-0 cursor-pointer"
+          className="relative w-8 h-8 sm:w-12 sm:h-12 rounded-lg overflow-hidden border bg-[#182230] shrink-0 cursor-pointer flex items-center justify-center"
           style={{ borderColor: `${classSpec.accentHex}99` }}
         >
           {!avatarFailed &&
           profileAvatarUrl &&
-          (profileAvatarKind === 'upload' || profileAvatarKind === 'google') ? (
+          (profileAvatarKind === 'upload' ||
+            profileAvatarKind === 'google' ||
+            profileAvatarKind === 'naver') ? (
             <img
               src={profileAvatarUrl}
               alt="프로필 아바타"
@@ -762,24 +1097,8 @@ export const GameHud: React.FC<GameHudProps> = ({
               onError={() => setAvatarFailed(true)}
               className="w-full h-full object-cover pointer-events-none"
             />
-          ) : !avatarFailed ? (
-            <img
-              src={classSpec.portraitUrl}
-              alt={`${classSpec.name} (${classSpec.catTitle}) 정면 초상화`}
-              referrerPolicy="no-referrer"
-              onError={() => setAvatarFailed(true)}
-              className="absolute max-w-none pointer-events-none"
-              style={{
-                width: `${classSpec.portraitCrop.widthPct}%`,
-                height: 'auto',
-                left: `${classSpec.portraitCrop.leftPct}%`,
-                top: `${classSpec.portraitCrop.topPct}%`,
-              }}
-            />
           ) : (
-            <div className="w-full h-full flex items-center justify-center bg-[#4f321c] text-[#e6b43c] font-bold text-sm">
-              {classSpec.name.slice(0, 1)}
-            </div>
+            <User className="w-4 h-4 sm:w-6 sm:h-6 text-[#94a3b8]" />
           )}
         </button>
 
@@ -801,7 +1120,9 @@ export const GameHud: React.FC<GameHudProps> = ({
                 </>
               )}
               <span className="hidden sm:inline font-semibold" style={{ color: classSpec.accentHex }}>
-                {classSpec.name}
+                {hud.advancementTier > 0
+                  ? CLASS_ADVANCEMENT_CATALOG[hud.playerClass][hud.advancementTier - 1].title
+                  : classSpec.name}
               </span>
               <span className="hidden sm:inline text-[#94a3b8]">·</span>
               <span className="text-[#e6b43c] font-bold">Lv.{hud.level}</span>
@@ -813,8 +1134,8 @@ export const GameHud: React.FC<GameHudProps> = ({
           </div>
           <button
             type="button"
-            onClick={() => onOpenWorkshop('armor')}
-            title="방어구 제작 및 외형 교체 열기"
+            onClick={() => onOpenWorkshop('inventory')}
+            title="인벤토리 · 보유 방어구 및 외형 변경 열기"
             className="hidden sm:flex mt-0.5 items-center gap-1.5 text-[10px] text-[#cbd5e1] hover:text-[#f7f3ea] transition-colors cursor-pointer text-left whitespace-nowrap"
           >
             <span
@@ -929,8 +1250,14 @@ export const GameHud: React.FC<GameHudProps> = ({
             </div>
           )}
 
-          {(hud.housing.inCompletedHouse || hud.housing.damagedPieceCount > 0) && (
+          {(hud.isFlying || hud.housing.inCompletedHouse || hud.housing.damagedPieceCount > 0) && (
             <div className="mt-1.5 flex flex-wrap items-center gap-1">
+              {hud.isFlying && (
+                <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-[#0c2334] border border-[#38bdf8]/55 text-[10px] font-semibold text-[#7dd3fc] whitespace-nowrap">
+                  <Feather className="w-3 h-3 shrink-0" />
+                  <span>비행 중 · Space 상승 / Ctrl 하강 · Space×2 해제</span>
+                </span>
+              )}
               {hud.housing.inCompletedHouse && (
                 <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-[#11312a] border border-[#38f2c8]/45 text-[10px] font-semibold text-[#6ee7b7] whitespace-nowrap">
                   <ShieldCheck className="w-3 h-3 shrink-0" />
@@ -954,7 +1281,7 @@ export const GameHud: React.FC<GameHudProps> = ({
         const bossWeak = ELEMENT_META[hud.activeBoss.weakness] || ELEMENT_META.fire;
         return (
           <div
-            className="absolute top-4 left-1/2 -translate-x-1/2 w-[min(490px,60vw)] px-4 py-2.5 rounded-xl bg-[#141920]/94 border shadow-2xl"
+            className="absolute top-4 left-1/2 -translate-x-1/2 w-[min(490px,60vw)] px-4 py-2.5 rounded-xl rpg-hud-panel shadow-2xl"
             style={{
               borderColor: hud.activeBoss.enraged
                 ? '#ef4444cc'
@@ -1017,6 +1344,12 @@ export const GameHud: React.FC<GameHudProps> = ({
               {hud.trialTower.inDungeon && hud.trialTower.activeFloor !== null && (
                 <span className="font-mono-num font-bold text-[#7dd3fc] whitespace-nowrap">
                   시련의 탑 던전 {hud.trialTower.activeFloor}층
+                </span>
+              )}
+              {hud.activeBoss.patternIndex && hud.activeBoss.patternTotal && (
+                <span className="font-mono-num font-bold text-[#67e8f9] whitespace-nowrap">
+                  패턴 {hud.activeBoss.patternIndex}/{hud.activeBoss.patternTotal}
+                  {hud.activeBoss.patternName ? ` · ${hud.activeBoss.patternName}` : ''}
                 </span>
               )}
             </div>
@@ -1145,24 +1478,48 @@ export const GameHud: React.FC<GameHudProps> = ({
         </div>
       )}
 
-      {/* TOP-RIGHT: Compact Clock/Weather Readout + Minimap Radar + Multiplayer/Settings/Pause */}
+      {/* TOP-CENTER: Hidden Waterfall Cavern Quick Exit */}
+      {hud.inWaterfallCavern && (
+        <div
+          className="absolute left-1/2 -translate-x-1/2 flex items-center gap-2.5 px-3 py-1.5 rounded-xl bg-[#0c1d2b]/92 border border-[#38bdf8]/55 shadow-lg pointer-events-auto"
+          style={{
+            top: hud.activeBoss
+              ? hud.bannerMessage
+                ? '160px'
+                : hud.activeBoss.telegraphLabel
+                  ? '138px'
+                  : '108px'
+              : hud.bannerMessage
+                ? '66px'
+                : '20px',
+          }}
+        >
+          <Waves className="w-3.5 h-3.5 text-[#38bdf8] shrink-0" />
+          <span className="text-xs font-bold text-[#e0f2fe] whitespace-nowrap">
+            폭포 비밀 동굴 · 심연의 성역
+          </span>
+          {onExitWaterfallCavern && (
+            <button
+              type="button"
+              onClick={onExitWaterfallCavern}
+              className="px-2.5 py-1 rounded-lg bg-[#16374f] hover:bg-[#1e4b6b] border border-[#67e8f9]/45 text-[11px] font-semibold text-[#bae6fd] cursor-pointer whitespace-nowrap"
+            >
+              바깥 폭포로 귀환
+            </button>
+          )}
+        </div>
+      )}
+
+      {/* TOP-RIGHT: Unified Single-Shape Control Bar (Time·Weather | Fullscreen | Settings | Pause) + Minimap */}
       <div
-        className="absolute flex flex-col items-end gap-1.5 sm:gap-2 pointer-events-auto max-w-[50vw] sm:max-w-none"
+        className="absolute flex flex-col items-end gap-1.5 sm:gap-2 pointer-events-auto max-w-[52vw] sm:max-w-none"
         style={{
           top: 'max(8px, env(safe-area-inset-top, 0px))',
           right: 'max(8px, env(safe-area-inset-right, 0px))',
         }}
       >
-        <div className="flex items-center justify-end gap-1 sm:gap-1.5 flex-wrap">
-          {canExpandNow && (
-            <button
-              type="button"
-              onClick={() => onOpenWorkshop('expand')}
-              className="hidden md:inline-flex px-3 py-2 rounded-lg bg-[#1e3a4a]/95 hover:bg-[#244a5f] border border-[#62e5ff]/60 text-xs font-semibold text-[#c8f5ff] transition-colors cursor-pointer whitespace-nowrap"
-            >
-              월드 확장 가능
-            </button>
-          )}
+        <div className="inline-flex items-stretch h-9 sm:h-10 rounded-xl bg-[#0e141d]/94 border border-white/16 shadow-xl overflow-hidden divide-x divide-white/12">
+          {/* Time & Weather Integrated Segment */}
           <button
             type="button"
             onClick={() => {
@@ -1170,177 +1527,113 @@ export const GameHud: React.FC<GameHudProps> = ({
               if (dockCollapsed) setDockCollapsed(false);
               setEnvDrawerOpen((v) => !v);
             }}
-            title="시간 및 날씨 설정 열기"
-            className="flex items-center gap-1 sm:gap-1.5 px-2 sm:px-3 h-8 sm:h-9 rounded-lg bg-[#141920]/90 hover:bg-[#1f2733] border border-white/10 text-[11px] sm:text-xs text-[#e2e8f0] transition-colors cursor-pointer whitespace-nowrap"
-          >
-            {renderWeatherIcon()}
-            <span className="font-mono-num font-semibold">{hud.timeClockText}</span>
-            <span className="hidden md:inline text-[#94a3b8]">·</span>
-            <span className="hidden md:inline">{hud.timePhaseLabel}</span>
-            <span className="hidden lg:inline text-[#94a3b8]">·</span>
-            <span className="hidden lg:inline">{hud.weatherLabel}</span>
-          </button>
-
-          {/* Minecraft-style Multiplayer Server Manager Trigger */}
-          <button
-            type="button"
-            onClick={onOpenMultiplayer}
-            title={
-              isOnline
-                ? `멀티플레이 서버 관리 (현재 방: ${hud.multiplayer.roomId})`
-                : '오프라인 모드 — 저장된 서버 및 기록 보기'
-            }
-            className={`flex items-center gap-1 sm:gap-1.5 px-2 sm:px-2.5 h-8 sm:h-9 rounded-lg border text-[11px] sm:text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
-              !isOnline
-                ? 'bg-[#1c1a16]/90 border-amber-400/35 text-amber-200/90'
-                : 'bg-[#141920]/90 hover:bg-[#1f2936] border-[#62e5ff]/35 text-[#bae6fd]'
+            title="시간 및 날씨 조절"
+            aria-label="시간 및 날씨 조절"
+            className={`flex items-center gap-1.5 sm:gap-2 px-2.5 sm:px-3.5 text-[11px] sm:text-xs transition-colors cursor-pointer whitespace-nowrap ${
+              envDrawerOpen
+                ? 'bg-[#172838] text-[#7dd3fc]'
+                : 'text-[#e2e8f0] hover:bg-white/[0.06]'
             }`}
           >
-            {!isOnline ? (
-              <>
-                <WifiOff className="w-3.5 h-3.5 text-amber-300 shrink-0" />
-                <span className="hidden sm:inline">오프라인</span>
-              </>
-            ) : (
-              <>
-                <Users className="w-3.5 h-3.5 text-[#38bdf8] shrink-0" />
-                <span className="font-mono-num">{hud.multiplayer.onlineCount}</span>
-                <span className="hidden sm:inline">명</span>
-              </>
-            )}
+            {renderWeatherIcon()}
+            <span className="font-mono-num font-bold text-[#f7f3ea] tabular-nums">
+              {hud.timeClockText}
+            </span>
+            <span className="hidden sm:inline text-[#64748b]">·</span>
+            <span className="hidden sm:inline text-[#cbd5e1]">{hud.timePhaseLabel}</span>
+            <span className="hidden md:inline text-[#64748b]">·</span>
+            <span className="hidden md:inline text-[#bae6fd]">{hud.weatherLabel}</span>
           </button>
 
-          {isOnline && (
+          {/* RPG Camera Lock Toggle (Ctrl) */}
+          {onToggleCameraLock && (
             <button
               type="button"
-              onClick={handleCopyShareLink}
-              title="현재 월드 멀티플레이 접속 링크 복사"
-              className={`hidden md:flex items-center gap-1 px-2.5 h-9 rounded-lg border text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
-                linkCopied
-                  ? 'bg-[#15352d] border-[#38f2c8] text-[#5df7d4]'
-                  : 'bg-[#141920]/90 hover:bg-[#1f2a36] border-[#e6b43c]/40 text-[#fde68a]'
+              onClick={onToggleCameraLock}
+              title={hud.cameraLocked ? 'RPG 화면 고정 해제 (Ctrl)' : 'RPG 화면 고정 켜기 (Ctrl)'}
+              aria-label="RPG 화면 고정 전환"
+              className={`w-9 sm:w-10 flex items-center justify-center transition-colors cursor-pointer ${
+                hud.cameraLocked
+                  ? 'bg-[#12303d] text-[#67e8f9]'
+                  : 'text-[#dce3ec] hover:bg-white/[0.06]'
               }`}
             >
-              {linkCopied ? <Check className="w-3.5 h-3.5" /> : <Link2 className="w-3.5 h-3.5" />}
-              <span>{linkCopied ? '복사됨' : '링크 공유'}</span>
+              <Crosshair className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
             </button>
           )}
 
-          {/* Mobile Minimap Toggle */}
-          <button
-            type="button"
-            onClick={() => setMinimapOpen((v) => !v)}
-            title={minimapOpen ? '미니맵 숨기기' : '미니맵 열기'}
-            aria-label="미니맵 전환"
-            className={`sm:hidden flex items-center justify-center w-8 h-8 rounded-lg border transition-colors cursor-pointer ${
-              minimapOpen
-                ? 'bg-[#192c3a] border-[#62e5ff]/45 text-[#7dd3fc]'
-                : 'bg-[#141920]/90 border-white/10 text-[#aeb7c4]'
-            }`}
-          >
-            <MapIcon className="w-3.5 h-3.5" />
-          </button>
-
-          <button
-            type="button"
-            onClick={onToggleMobileTouch}
-            title={mobileTouchEnabled ? '모바일 터치 조작 패드 숨기기' : '모바일 터치 조작 패드 켜기'}
-            aria-label="모바일 터치 조작 전환"
-            className={`hidden sm:flex items-center justify-center w-9 h-9 rounded-lg border transition-colors cursor-pointer ${
-              mobileTouchEnabled
-                ? 'bg-[#17323a] border-[#38f2c8]/55 text-[#5df7d4]'
-                : 'bg-[#141920]/90 hover:bg-[#1f2732] border-white/10 text-[#aeb7c4]'
-            }`}
-          >
-            <Gamepad2 className="w-4 h-4" />
-          </button>
-
-          <button
-            type="button"
-            onClick={onSaveGame}
-            title={
-              hud.lastSavedAt
-                ? `지금 저장하기 (Ctrl+S · 최근 저장 ${formatSavedTime(hud.lastSavedAt)})`
-                : '월드 및 하우징 저장하기 (Ctrl+S)'
-            }
-            aria-label="월드 저장하기"
-            className="hidden sm:flex items-center gap-1.5 px-2.5 h-9 rounded-lg bg-[#141920]/90 hover:bg-[#1f2a35] border border-[#38f2c8]/35 text-xs font-semibold text-[#7cf7dc] transition-colors cursor-pointer whitespace-nowrap"
-          >
-            <Save className="w-3.5 h-3.5" />
-            <span className="hidden lg:inline">
-              {hud.lastSavedAt ? formatSavedTime(hud.lastSavedAt) : '저장'}
-            </span>
-          </button>
-          <button
-            type="button"
-            onClick={onToggleBgm}
-            title={
-              hud.bgmEnabled
-                ? `배경음악 끄기 (재생 중: ${hud.bgmThemeLabel})`
-                : '낮/밤 배경음악 켜기'
-            }
-            aria-label={hud.bgmEnabled ? '배경음악 끄기' : '배경음악 켜기'}
-            className={`hidden md:flex w-9 h-9 rounded-lg border items-center justify-center transition-colors cursor-pointer ${
-              hud.bgmEnabled && !muted
-                ? 'bg-[#192836]/92 hover:bg-[#23384b] border-[#62e5ff]/40 text-[#7dd3fc]'
-                : 'bg-[#141920]/90 hover:bg-[#1f2733] border-white/10 text-[#64748b]'
-            }`}
-          >
-            <Music className="w-4 h-4" />
-          </button>
-          <button
-            type="button"
-            onClick={onToggleMute}
-            aria-label={muted ? '소리 켜기' : '음소거'}
-            className="hidden md:flex w-9 h-9 rounded-lg bg-[#141920]/90 hover:bg-[#1f2733] border border-white/10 items-center justify-center text-[#dce3ec] transition-colors cursor-pointer"
-          >
-            {muted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
-          </button>
-          {/* Camera Perspective Cycle Button (F5: 3인칭 후면 → 1인칭 → 3인칭 전면) */}
-          <button
-            type="button"
-            onClick={onCycleCameraMode}
-            title="시점 전환 (F5: 3인칭 후면 · 1인칭 · 3인칭 전면)"
-            aria-label="시점 전환"
-            className={`flex items-center gap-1 px-2 h-8 sm:h-9 rounded-lg border text-[11px] sm:text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
-              hud.cameraMode !== 'third_back'
-                ? 'bg-[#172c3a] border-[#38bdf8]/55 text-[#bae6fd]'
-                : 'bg-[#0d1219]/88 hover:bg-[#1b2330] border-white/12 text-[#dce3ec]'
-            }`}
-          >
-            <Camera className="w-3.5 h-3.5 shrink-0" />
-            <span className="hidden sm:inline">{cameraModeShortLabel}</span>
-          </button>
-
-          {/* Desktop Fullscreen Toggle Button (F2) */}
+          {/* Fullscreen Toggle (F2) */}
           <button
             type="button"
             onClick={onToggleFullscreen}
             title={hud.isFullscreen ? '전체화면 종료 (F2)' : '전체화면 전환 (F2)'}
             aria-label="전체화면 전환"
-            className={`hidden md:flex w-9 h-9 rounded-lg border items-center justify-center transition-colors cursor-pointer ${
+            className={`w-9 sm:w-10 flex items-center justify-center transition-colors cursor-pointer ${
               hud.isFullscreen
-                ? 'bg-[#17302a] border-[#34d399]/55 text-[#6ee7b7]'
-                : 'bg-[#0d1219]/88 hover:bg-[#1b2330] border-white/12 text-[#dce3ec]'
+                ? 'bg-[#152e27] text-[#6ee7b7]'
+                : 'text-[#dce3ec] hover:bg-white/[0.06]'
             }`}
           >
-            {hud.isFullscreen ? <Minimize2 className="w-4 h-4" /> : <Maximize2 className="w-4 h-4" />}
+            {hud.isFullscreen ? (
+              <Minimize2 className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+            ) : (
+              <Maximize2 className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+            )}
           </button>
 
+          {/* Server / Multiplayer (includes 아키톡 추가) */}
+          {onOpenMultiplayer && (
+            <button
+              type="button"
+              onClick={onOpenMultiplayer}
+              title="서버 목록 · 멀티플레이 · 아키톡 추가"
+              aria-label="서버 및 멀티플레이 열기"
+              className="flex items-center gap-1 px-2 sm:px-2.5 text-[11px] font-semibold text-[#5df7d4] hover:bg-white/[0.06] transition-colors cursor-pointer whitespace-nowrap"
+            >
+              <Server className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
+              <span className="hidden sm:inline">서버</span>
+            </button>
+          )}
+
+          {/* ArchiTalk Quick Access (when added, unread, or in call) */}
+          {onOpenArchiTalk && (archiTalkAdded || archiTalkUnreadCount > 0 || archiTalkHasActiveCall) && (
+            <button
+              type="button"
+              onClick={onOpenArchiTalk}
+              title="아키톡 열기"
+              aria-label="아키톡 열기"
+              className="relative flex items-center gap-1 px-2 text-[11px] font-bold text-[#fde047] hover:bg-white/[0.06] transition-colors cursor-pointer whitespace-nowrap"
+            >
+              <MessageCircle className="w-3.5 h-3.5 shrink-0" />
+              {archiTalkUnreadCount > 0 && (
+                <span className="px-1 py-0.2 rounded-full bg-[#ef4444] text-white text-[9px] font-mono-num leading-none">
+                  {archiTalkUnreadCount > 99 ? '99+' : archiTalkUnreadCount}
+                </span>
+              )}
+              {archiTalkHasActiveCall && (
+                <span className="w-2 h-2 rounded-full bg-[#4ade80] animate-pulse" />
+              )}
+            </button>
+          )}
+
+          {/* Settings (Includes In-Game Features Tab) */}
           <button
             type="button"
             onClick={onOpenSettings}
-            title="설정 및 최적화"
-            aria-label="설정 및 최적화"
-            className="w-8 h-8 sm:w-9 sm:h-9 rounded-lg bg-[#0d1219]/88 hover:bg-[#1b2330] border border-white/12 flex items-center justify-center text-[#dce3ec] transition-colors cursor-pointer"
+            title="설정 (인게임 기능 · 최적화 · 오디오)"
+            aria-label="설정 열기"
+            className="w-9 sm:w-10 flex items-center justify-center text-[#dce3ec] hover:bg-white/[0.06] transition-colors cursor-pointer"
           >
             <Settings className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
           </button>
+
+          {/* Pause / Save Menu */}
           <button
             type="button"
             onClick={onPause}
-            aria-label="일시정지 및 저장 관리"
-            className="w-8 h-8 sm:w-9 sm:h-9 rounded-lg bg-[#0d1219]/88 hover:bg-[#1b2330] border border-white/12 flex items-center justify-center text-[#dce3ec] transition-colors cursor-pointer"
+            title="일시정지 및 메뉴"
+            aria-label="일시정지"
+            className="w-9 sm:w-10 flex items-center justify-center text-[#dce3ec] hover:bg-white/[0.06] transition-colors cursor-pointer"
           >
             <Pause className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
           </button>
@@ -1353,254 +1646,24 @@ export const GameHud: React.FC<GameHudProps> = ({
           </div>
         )}
 
-        {/* Circular Minimap with Resource, Sapling, Land Plot & Boss Icon Layers */}
+        {/* Circular Minimap with Resource, Sapling, Land Plot, Live Players & Map Ping Layers */}
         {minimapOpen && (
           <div
-            className="relative rounded-full bg-[#12171e]/92 border border-white/14 overflow-hidden shadow-md"
+            className="relative rounded-full rpg-hud-panel rpg-hud-gold-rim overflow-hidden shadow-md"
             style={{ width: mapSize, height: mapSize }}
           >
-            <svg width={mapSize} height={mapSize} viewBox={`0 0 ${mapSize} ${mapSize}`}>
-            {/* Subtle Cardinal Crosshairs & Range Rings */}
-            <line x1={mapHalf} y1={10} x2={mapHalf} y2={mapSize - 10} stroke="rgba(255,255,255,0.05)" strokeWidth="1" />
-            <line x1={10} y1={mapHalf} x2={mapSize - 10} y2={mapHalf} stroke="rgba(255,255,255,0.05)" strokeWidth="1" />
-            <circle cx={mapHalf} cy={mapHalf} r={mapHalf * 0.52} fill="none" stroke="rgba(255,255,255,0.06)" strokeWidth="1" />
-            <circle
-              cx={mapHalf - hud.playerX * mapScale}
-              cy={mapHalf - hud.playerZ * mapScale}
-              r={hud.worldRadius * mapScale}
-              fill="rgba(98, 229, 255, 0.045)"
-              stroke="rgba(98, 229, 255, 0.42)"
-              strokeWidth="1.2"
-              strokeDasharray="3 2"
+            <MinimapSvgLayer
+              mapSize={mapSize}
+              mapHalf={mapHalf}
+              mapScale={mapScale}
+              playerX={hud.playerX}
+              playerZ={hud.playerZ}
+              playerYaw={hud.playerYaw}
+              worldRadius={hud.worldRadius}
+              minimapEntities={hud.minimapEntities}
+              minimapLayers={minimapLayers}
+              mapPings={hud.mapPings}
             />
-            {/* Central Lake Indicator (3x expanded world coordinates) */}
-            {(() => {
-              const lx = mapHalf + (20.0 - hud.playerX) * mapScale;
-              const lz = mapHalf + (20.0 - hud.playerZ) * mapScale;
-              if (Math.hypot(lx - mapHalf, lz - mapHalf) > mapHalf + 12) return null;
-              return (
-                <ellipse
-                  cx={lx}
-                  cy={lz}
-                  rx={11.5 * mapScale}
-                  ry={9.8 * mapScale}
-                  fill="rgba(56, 189, 248, 0.28)"
-                  stroke="rgba(125, 211, 252, 0.45)"
-                  strokeWidth="0.7"
-                />
-              );
-            })()}
-
-            {/* Pass 1: Claimed Land Plots (underlay) */}
-            {minimapLayers.housing &&
-              hud.minimapEntities.map((e) => {
-                if (e.kind !== 'plot') return null;
-                const mx = mapHalf + (e.x - hud.playerX) * mapScale;
-                const mz = mapHalf + (e.z - hud.playerZ) * mapScale;
-                const rPx = Math.max(6, (e.radius ?? 9) * mapScale);
-                if (Math.hypot(mx - mapHalf, mz - mapHalf) > mapHalf + rPx) return null;
-                return (
-                  <circle
-                    key={e.id}
-                    cx={mx}
-                    cy={mz}
-                    r={rPx}
-                    fill="rgba(56, 242, 200, 0.12)"
-                    stroke="#38f2c8"
-                    strokeWidth={1}
-                    strokeDasharray="2.5 1.8"
-                  />
-                );
-              })}
-
-            {/* Pass 2: Resources, Saplings, Housing, Monsters & Bosses */}
-            {hud.minimapEntities.map((e) => {
-              if (e.kind === 'plot') return null;
-              const mx = mapHalf + (e.x - hud.playerX) * mapScale;
-              const mz = mapHalf + (e.z - hud.playerZ) * mapScale;
-              if (Math.hypot(mx - mapHalf, mz - mapHalf) > mapHalf - 4) return null;
-              if (
-                !e.active &&
-                e.kind !== 'landmark' &&
-                e.kind !== 'frontier' &&
-                e.kind !== 'trial_tower' &&
-                e.kind !== 'sapling'
-              ) {
-                return null;
-              }
-
-              // Filter by user-selected minimap icon layers
-              if (
-                (e.kind === 'tree' || e.kind === 'rock' || e.kind === 'iron' || e.kind === 'crystal') &&
-                !minimapLayers.resources
-              ) {
-                return null;
-              }
-              if (e.kind === 'sapling' && !minimapLayers.saplings) return null;
-              if ((e.kind === 'monster' || e.kind === 'undead' || e.kind === 'boss') && !minimapLayers.combat) {
-                return null;
-              }
-              if ((e.kind === 'housing' || e.kind === 'other_housing') && !minimapLayers.housing) {
-                return null;
-              }
-
-              // Gatherable Tree: crisp pine-triangle icon
-              if (e.kind === 'tree') {
-                return (
-                  <polygon
-                    key={e.id}
-                    points={`${mx},${mz - 3.3} ${mx + 2.7},${mz + 2.2} ${mx - 2.7},${mz + 2.2}`}
-                    fill="#4ade80"
-                    stroke="#14532d"
-                    strokeWidth={0.7}
-                  />
-                );
-              }
-
-              // Planted Growing Sapling: distinct twin-leaf sprout icon
-              if (e.kind === 'sapling') {
-                return (
-                  <g key={e.id} transform={`translate(${mx}, ${mz})`}>
-                    <circle cx={0} cy={0} r={4.2} fill="rgba(163, 230, 53, 0.22)" />
-                    <line x1={0} y1={2.6} x2={0} y2={-1.2} stroke="#bef264" strokeWidth={1.1} strokeLinecap="round" />
-                    <ellipse cx={-2} cy={-1.4} rx={1.9} ry={1.1} transform="rotate(-28 -2 -1.4)" fill="#a3e635" />
-                    <ellipse cx={2} cy={-1.4} rx={1.9} ry={1.1} transform="rotate(28 2 -1.4)" fill="#84cc16" />
-                  </g>
-                );
-              }
-
-              // Gatherable Rock: stone pentagon icon
-              if (e.kind === 'rock') {
-                return (
-                  <polygon
-                    key={e.id}
-                    points={`${mx - 2.5},${mz + 1.8} ${mx - 2.8},${mz - 0.7} ${mx - 0.3},${mz - 2.5} ${mx + 2.5},${mz - 0.8} ${mx + 2.2},${mz + 1.8}`}
-                    fill="#cbd5e1"
-                    stroke="#334155"
-                    strokeWidth={0.7}
-                  />
-                );
-              }
-
-              // Iron Ore: steel-blue diamond icon
-              if (e.kind === 'iron') {
-                return (
-                  <polygon
-                    key={e.id}
-                    points={`${mx},${mz - 3} ${mx + 2.6},${mz} ${mx},${mz + 3} ${mx - 2.6},${mz}`}
-                    fill="#93c5fd"
-                    stroke="#1e3a8a"
-                    strokeWidth={0.7}
-                  />
-                );
-              }
-
-              // Crystal Vein: bright cyan vertical shard
-              if (e.kind === 'crystal') {
-                return (
-                  <polygon
-                    key={e.id}
-                    points={`${mx},${mz - 3.6} ${mx + 2.2},${mz - 0.4} ${mx},${mz + 3.4} ${mx - 2.2},${mz - 0.4}`}
-                    fill="#38bdf8"
-                    stroke="#e0f2fe"
-                    strokeWidth={0.7}
-                  />
-                );
-              }
-
-              // Nocturnal Aggressive Undead: spectral violet/emerald diamond
-              if (e.kind === 'undead') {
-                return (
-                  <polygon
-                    key={e.id}
-                    points={`${mx},${mz - 3.9} ${mx + 3.5},${mz} ${mx},${mz + 3.9} ${mx - 3.5},${mz}`}
-                    fill="#a855f7"
-                    stroke="#34f5c5"
-                    strokeWidth={0.95}
-                  />
-                );
-              }
-
-              // Regional Boss: crimson-gold diamond
-              if (e.kind === 'boss') {
-                return (
-                  <polygon
-                    key={e.id}
-                    points={`${mx},${mz - 5.2} ${mx + 4.8},${mz} ${mx},${mz + 5.2} ${mx - 4.8},${mz}`}
-                    fill="#ef4444"
-                    stroke="#fde047"
-                    strokeWidth={1.2}
-                  />
-                );
-              }
-
-              // Player Housing Piece: bright teal square
-              if (e.kind === 'housing') {
-                return (
-                  <rect
-                    key={e.id}
-                    x={mx - 2.4}
-                    y={mz - 2.4}
-                    width={4.8}
-                    height={4.8}
-                    rx={0.8}
-                    fill="#38f2c8"
-                    stroke="#0d1922"
-                    strokeWidth={0.7}
-                  />
-                );
-              }
-
-              // Other Player's Building: violet roofed cottage icon
-              if (e.kind === 'other_housing') {
-                return (
-                  <g key={e.id} transform={`translate(${mx}, ${mz})`}>
-                    <polygon points="0,-4.2 3.8,-0.8 -3.8,-0.8" fill="#c084fc" stroke="#3b0764" strokeWidth={0.6} />
-                    <rect x={-2.8} y={-0.9} width={5.6} height={4} fill="#a855f7" stroke="#3b0764" strokeWidth={0.6} />
-                  </g>
-                );
-              }
-
-              // Live Multiplayer Remote Player: bright cyan-gold circle
-              if (e.kind === 'remote_player') {
-                return (
-                  <g key={e.id} transform={`translate(${mx}, ${mz})`}>
-                    <circle cx={0} cy={0} r={4.2} fill="#38bdf8" stroke="#fde047" strokeWidth={1.2} />
-                  </g>
-                );
-              }
-
-              // Northern Trial Tower Spire: radiant cyan-gold star spire
-              if (e.kind === 'trial_tower') {
-                return (
-                  <g key={e.id} transform={`translate(${mx}, ${mz})`}>
-                    <polygon
-                      points="0,-5.4 3.4,1.2 0,4.6 -3.4,1.2"
-                      fill="#62e5ff"
-                      stroke="#fde047"
-                      strokeWidth={1.0}
-                    />
-                  </g>
-                );
-              }
-
-              const fill =
-                e.kind === 'monster'
-                  ? '#f87171'
-                  : e.kind === 'frontier'
-                    ? '#62e5ff'
-                    : e.kind === 'landmark'
-                      ? '#f59e0b'
-                      : '#fde047';
-              const r = e.kind === 'frontier' || e.kind === 'landmark' ? 3.0 : 2.3;
-              return <circle key={e.id} cx={mx} cy={mz} r={r} fill={fill} />;
-            })}
-
-            {/* Player Arrow */}
-            <g transform={`translate(${mapHalf}, ${mapHalf}) rotate(${(-hud.playerYaw * 180) / Math.PI + 180})`}>
-              <polygon points="0,-5.8 4.1,4.2 0,2 -4.1,4.2" fill="#f7f3ea" stroke="#0f172a" strokeWidth={0.6} />
-            </g>
-          </svg>
           <span className="absolute top-0.5 left-1/2 -translate-x-1/2 text-[9px] font-mono-num font-bold text-[#93c5fd]">
             N
           </span>
@@ -1619,7 +1682,7 @@ export const GameHud: React.FC<GameHudProps> = ({
         {/* Minimap Layer Filter Toggle Strip (shown when minimap is open) */}
         {minimapOpen && (
           <>
-            <div className="hidden sm:flex items-center gap-1 bg-[#141920]/88 px-1.5 py-1 rounded-lg border border-white/10">
+            <div className="hidden sm:flex items-center gap-1 rpg-hud-panel px-1.5 py-1 rounded-lg">
               {(
                 [
                   { key: 'resources', label: '자원', dot: '#4ade80' },
@@ -1673,6 +1736,47 @@ export const GameHud: React.FC<GameHudProps> = ({
           </>
         )}
 
+        {/* World Map Open Button + Quick Danger / Interest Ping Buttons (Right under Minimap Filter Strip) */}
+        <div className="flex flex-wrap items-center justify-end gap-1 rpg-hud-panel px-1.5 py-1 rounded-lg">
+          {onToggleWorldMap && (
+            <button
+              type="button"
+              onClick={onToggleWorldMap}
+              title="대륙 전체 지도 열기 (단축키 M)"
+              className={`flex items-center gap-1 px-2 py-1 rounded text-[10px] sm:text-[11px] font-bold transition-colors cursor-pointer whitespace-nowrap ${
+                worldMapOpen
+                  ? 'bg-[#38bdf8] text-[#081724]'
+                  : 'bg-[#1a2b3d] hover:bg-[#233b54] text-[#bae6fd] border border-[#38bdf8]/40'
+              }`}
+            >
+              <MapIcon className="w-3 h-3 shrink-0" />
+              <span>지도(M)</span>
+            </button>
+          )}
+          {onPlaceMapPing && (
+            <>
+              <button
+                type="button"
+                onClick={() => onPlaceMapPing('danger')}
+                title="현재 위치에 파티원 공유 위험 핑 찍기"
+                className="flex items-center gap-1 px-1.5 py-1 rounded bg-[#2d1419] hover:bg-[#411b22] border border-[#f87171]/45 text-[10px] font-bold text-[#fecaca] cursor-pointer whitespace-nowrap"
+              >
+                <AlertTriangle className="w-3 h-3 text-[#f87171] shrink-0" />
+                <span>위험 핑</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => onPlaceMapPing('interest')}
+                title="현재 위치에 파티원 공유 관심 핑 찍기"
+                className="flex items-center gap-1 px-1.5 py-1 rounded bg-[#112638] hover:bg-[#18364f] border border-[#38bdf8]/45 text-[10px] font-bold text-[#bae6fd] cursor-pointer whitespace-nowrap"
+              >
+                <MapPin className="w-3 h-3 text-[#38bdf8] shrink-0" />
+                <span>관심 핑</span>
+              </button>
+            </>
+          )}
+        </div>
+
         {hud.nightCreaturesActive && (
           <div className="hidden sm:block text-[11px] text-[#e9d5ff] bg-[#1b1428]/90 px-2.5 py-0.5 rounded border border-[#a855f7]/45 whitespace-nowrap">
             야간 경보 · 언데드 선공 출몰 & 반딧불이
@@ -1712,11 +1816,11 @@ export const GameHud: React.FC<GameHudProps> = ({
             style={{
               top: isCompactMobile
                 ? minimapOpen
-                  ? '172px'
-                  : '60px'
+                  ? '206px'
+                  : '92px'
                 : hud.nightCreaturesActive
-                  ? '296px'
-                  : '270px',
+                  ? '334px'
+                  : '308px',
               transform: questLogOpen ? 'translateX(0)' : 'translateX(276px)',
             }}
           >
@@ -2138,11 +2242,11 @@ export const GameHud: React.FC<GameHudProps> = ({
       {/* RADIAL EMOTE WHEEL OVERLAY (Hotkey B) */}
       {emoteWheelOpen && (
         <div
-          className="fixed inset-0 z-30 flex items-center justify-center bg-[#0c1016]/45 pointer-events-auto"
+          className="fixed inset-0 z-30 flex items-center justify-center bg-[#0c1016]/45 pointer-events-auto animate-ui-backdrop"
           onClick={onToggleEmoteWheel}
         >
           <div
-            className="relative w-[328px] h-[328px] flex items-center justify-center"
+            className="relative w-[328px] h-[328px] flex items-center justify-center animate-ui-panel"
             onClick={(e) => e.stopPropagation()}
           >
             {/* Outer decorative wheel ring */}
@@ -2217,8 +2321,8 @@ export const GameHud: React.FC<GameHudProps> = ({
           style={{
             bottom: isCompactMobile
               ? dockCollapsed
-                ? `calc(${isCompactScale ? 132 : 146}px + env(safe-area-inset-bottom, 0px))`
-                : `calc(${isCompactScale ? 248 : 264}px + env(safe-area-inset-bottom, 0px))`
+                ? 'calc(46px + env(safe-area-inset-bottom, 0px))'
+                : 'calc(154px + env(safe-area-inset-bottom, 0px))'
               : dockCollapsed
                 ? 'calc(54px + env(safe-area-inset-bottom, 0px))'
                 : hasUpperDrawer
@@ -2230,19 +2334,23 @@ export const GameHud: React.FC<GameHudProps> = ({
             type="button"
             onClick={onInteract}
             className={`flex flex-col items-center gap-1 px-3 sm:px-4 py-1.5 sm:py-2 rounded-xl bg-[#141920]/94 hover:bg-[#1c232e] border shadow-lg transition-colors cursor-pointer min-w-[172px] sm:min-w-[216px] max-w-[82vw] ${
-              hud.nearbyHint.kind === 'monster'
-                ? 'border-[#f87171]/60'
-                : hud.nearbyHint.kind === 'housing'
-                  ? 'border-[#38f2c8]/60'
-                  : 'border-[#e6b43c]/45'
+              hud.nearbyHint.kind === 'soul_wisp'
+                ? 'border-[#a855f7]/70'
+                : hud.nearbyHint.kind === 'monster'
+                  ? 'border-[#f87171]/60'
+                  : hud.nearbyHint.kind === 'housing'
+                    ? 'border-[#38f2c8]/60'
+                    : 'border-[#e6b43c]/45'
             }`}
           >
             <div className="flex items-center gap-1.5 sm:gap-2 text-xs sm:text-sm font-semibold text-[#f7f3ea] whitespace-nowrap">
               <span
                 className={`inline-flex items-center justify-center w-5 h-5 rounded font-mono-num text-xs font-bold shrink-0 ${
-                  hud.nearbyHint.kind === 'monster'
-                    ? 'bg-[#ef4444] text-white'
-                    : 'bg-[#e6b43c] text-[#17130d]'
+                  hud.nearbyHint.kind === 'soul_wisp'
+                    ? 'bg-[#a855f7] text-white'
+                    : hud.nearbyHint.kind === 'monster'
+                      ? 'bg-[#ef4444] text-white'
+                      : 'bg-[#e6b43c] text-[#17130d]'
                 }`}
               >
                 F
@@ -2256,9 +2364,11 @@ export const GameHud: React.FC<GameHudProps> = ({
                 className={`text-[11px] sm:text-xs truncate max-w-full ${
                   hud.nearbyHint.canAfford === false
                     ? 'text-[#fca5a5]'
-                    : hud.nearbyHint.kind === 'monster'
-                      ? 'text-[#fde68a]'
-                      : 'text-[#7dd3fc]'
+                    : hud.nearbyHint.kind === 'soul_wisp'
+                      ? 'text-[#e9d5ff]'
+                      : hud.nearbyHint.kind === 'monster'
+                        ? 'text-[#fde68a]'
+                        : 'text-[#7dd3fc]'
                 }`}
               >
                 {hud.nearbyHint.detailText}
@@ -2277,9 +2387,11 @@ export const GameHud: React.FC<GameHudProps> = ({
                     })`,
                     backgroundColor: hud.nearbyHint.isDepleted
                       ? '#86efac'
-                      : hud.nearbyHint.kind === 'monster'
-                        ? '#ef4444'
-                        : '#e6b43c',
+                      : hud.nearbyHint.kind === 'soul_wisp'
+                        ? '#a855f7'
+                        : hud.nearbyHint.kind === 'monster'
+                          ? '#ef4444'
+                          : '#e6b43c',
                   }}
                 />
               </div>
@@ -2288,18 +2400,24 @@ export const GameHud: React.FC<GameHudProps> = ({
         </div>
       )}
 
-      {/* UNIFIED BOTTOM EXPOSED INVENTORY + 6-SLOT CUSTOMIZABLE HOTBAR DOCK (Safe-Area & Mobile Overlap-Free) */}
+      {/* UNIFIED BOTTOM EXPOSED INVENTORY + HOTBAR DOCK (Pinned cleanly at the bottom) */}
       <div
         className="fixed left-1/2 -translate-x-1/2 z-20 flex flex-col items-center pointer-events-auto transition-all duration-200"
         style={{
-          bottom:
-            isCompactMobile && !housingActive && !dockCollapsed
-              ? `calc(${isCompactScale ? 132 : 146}px + env(safe-area-inset-bottom, 0px))`
-              : isCompactMobile && housingActive
-                ? 'calc(6px + env(safe-area-inset-bottom, 0px))'
-                : 'calc(10px + env(safe-area-inset-bottom, 0px))',
-          maxWidth: isCompactMobile ? '95vw' : 'min(960px, 96vw)',
-          width: isCompactMobile && (!dockCollapsed || housingActive) ? '95vw' : undefined,
+          bottom: isCompactMobile
+            ? 'calc(6px + env(safe-area-inset-bottom, 0px))'
+            : 'calc(10px + env(safe-area-inset-bottom, 0px))',
+          maxWidth: isCompactMobile
+            ? mobileTouchEnabled && !housingActive && !dockCollapsed && viewportWidth >= 680
+              ? 'min(640px, calc(100vw - 244px))'
+              : '96vw'
+            : 'min(960px, 96vw)',
+          width:
+            isCompactMobile && (!dockCollapsed || housingActive)
+              ? mobileTouchEnabled && !housingActive && viewportWidth >= 680
+                ? 'min(640px, calc(100vw - 244px))'
+                : '96vw'
+              : undefined,
         }}
       >
         {/* 6-STAGE MODULAR HOUSING BUILDER & PER-PIECE EDITOR */}
@@ -2342,6 +2460,11 @@ export const GameHud: React.FC<GameHudProps> = ({
               </div>
 
               <div className="flex items-center gap-1.5">
+                {hud.housing.mode === 'placing' && hud.housing.placingFromInventory && (
+                  <span className="px-2 py-0.5 rounded-md bg-[#163242] border border-[#38bdf8]/45 text-[10px] font-bold text-[#bae6fd] whitespace-nowrap">
+                    가방 가구 반투명 배치 · 무료 · R 회전
+                  </span>
+                )}
                 {((hud.housing.mode === 'placing' && hud.housing.activeStage !== 1) ||
                   hud.housing.mode === 'moving') && (
                   <div
@@ -2356,15 +2479,18 @@ export const GameHud: React.FC<GameHudProps> = ({
                     )}
                     <span>
                       {hud.housing.previewValid
-                        ? hud.housing.selectedBlueprint === 'wall_torch'
-                          ? '벽면 부착 가능 · 좌클릭'
-                          : hud.housing.selectedBlueprint === 'ceiling_light'
-                            ? '천장 아래 배치 가능 · 좌클릭'
-                            : hud.housing.previewLevel > 0
-                              ? `자동 증설 (${hud.housing.previewLevel + 1}단) · 좌클릭`
-                              : hud.housing.previewSnapped
-                                ? '타일 연결됨 · 좌클릭'
-                                : '설치 가능 · 좌클릭'
+                        ? hud.housing.placingFromInventory
+                          ? '가방 가구 배치 가능 · 좌클릭'
+                          : hud.housing.selectedBlueprint === 'wall_torch' ||
+                              hud.housing.selectedBlueprint === 'banner'
+                            ? '벽면 부착 가능 · 좌클릭'
+                            : hud.housing.selectedBlueprint === 'ceiling_light'
+                              ? '천장 아래 배치 가능 · 좌클릭'
+                              : hud.housing.previewLevel > 0
+                                ? `자동 증설 (${hud.housing.previewLevel + 1}단) · 좌클릭`
+                                : hud.housing.previewSnapped
+                                  ? '타일 연결됨 · 좌클릭'
+                                  : '설치 가능 · 좌클릭'
                         : hud.housing.previewReason || '설치 불가'}
                     </span>
                   </div>
@@ -2448,7 +2574,7 @@ export const GameHud: React.FC<GameHudProps> = ({
               <div className="space-y-2">
                 {/* Piece Catalog Strip (Filtered by Stage or All) */}
                 <div className="flex items-stretch gap-1.5">
-                  <div className="flex-1 grid grid-cols-3 sm:grid-cols-6 lg:grid-cols-8 gap-1">
+                  <div className="flex-1 grid grid-cols-3 sm:grid-cols-6 lg:grid-cols-8 gap-1 max-h-[144px] overflow-y-auto pr-1">
                     {(showAllPieces
                       ? HOUSING_CATALOG
                       : HOUSING_CATALOG.filter((bp) => bp.stage === hud.housing.activeStage)
@@ -2456,12 +2582,29 @@ export const GameHud: React.FC<GameHudProps> = ({
                       const selected = hud.housing.selectedBlueprint === bp.kind;
                       const dynCost = getHousingPieceCost(bp.kind, hud.housing.selectedMaterial);
                       const affordable = canAffordHousing(dynCost);
-                      const isLighting = bp.kind === 'wall_torch' || bp.kind === 'ceiling_light';
+                      const isFarmPlot = bp.kind === 'farm_plot';
+                      const isCookingCounter = bp.kind === 'cooking_counter';
+                      const isWorkbench = bp.kind === 'workbench';
+                      const isLighting =
+                        bp.kind === 'wall_torch' ||
+                        bp.kind === 'ceiling_light' ||
+                        bp.kind === 'fireplace' ||
+                        bp.kind === 'garden_lantern' ||
+                        bp.kind === 'campfire_pit';
                       const isFurn =
-                        bp.kind === 'bed' ||
-                        bp.kind === 'chair' ||
-                        bp.kind === 'table' ||
-                        bp.kind === 'cabinet';
+                        !isLighting &&
+                        !isFarmPlot &&
+                        !isCookingCounter &&
+                        !isWorkbench &&
+                        (bp.kind === 'bed' ||
+                          bp.kind === 'chair' ||
+                          bp.kind === 'sofa' ||
+                          bp.kind === 'table' ||
+                          bp.kind === 'cabinet' ||
+                          bp.kind === 'bookshelf' ||
+                          bp.kind === 'rug' ||
+                          bp.kind === 'planter' ||
+                          bp.kind === 'banner');
                       return (
                         <button
                           key={bp.kind}
@@ -2470,19 +2613,34 @@ export const GameHud: React.FC<GameHudProps> = ({
                           title={`${bp.name} — ${bp.description}`}
                           className={`flex flex-col items-start px-2 py-1.5 rounded-lg border text-left transition-colors cursor-pointer ${
                             selected
-                              ? isLighting
-                                ? 'bg-[#2c2516] border-[#f59e0b] text-[#fef3c7]'
-                                : isFurn
-                                  ? 'bg-[#282038] border-[#c084fc] text-[#f3e8ff]'
-                                  : 'bg-[#173238] border-[#38f2c8] text-[#f7f3ea]'
-                              : isLighting
-                                ? 'bg-[#211e18] hover:bg-[#2c271d] border-[#f59e0b]/30 text-[#fde68a]'
-                                : isFurn
-                                  ? 'bg-[#1d1a29] hover:bg-[#282238] border-[#c084fc]/25 text-[#e9d5ff]'
-                                  : 'bg-[#1a222d] hover:bg-[#232e3c] border-white/10 text-[#dce3ec]'
+                              ? isFarmPlot
+                                ? 'bg-[#163223] border-[#4ade80] text-[#dcfce7]'
+                                : isCookingCounter
+                                  ? 'bg-[#332014] border-[#fb923c] text-[#ffedd5]'
+                                  : isWorkbench
+                                    ? 'bg-[#302412] border-[#facc15] text-[#fef9c3]'
+                                    : isLighting
+                                      ? 'bg-[#2c2516] border-[#f59e0b] text-[#fef3c7]'
+                                      : isFurn
+                                        ? 'bg-[#282038] border-[#c084fc] text-[#f3e8ff]'
+                                        : 'bg-[#173238] border-[#38f2c8] text-[#f7f3ea]'
+                              : isFarmPlot
+                                ? 'bg-[#13261c] hover:bg-[#193526] border-[#4ade80]/30 text-[#bbf7d0]'
+                                : isCookingCounter
+                                  ? 'bg-[#251a13] hover:bg-[#312117] border-[#fb923c]/30 text-[#fed7aa]'
+                                  : isWorkbench
+                                    ? 'bg-[#231d14] hover:bg-[#2f2617] border-[#facc15]/30 text-[#fde68a]'
+                                    : isLighting
+                                      ? 'bg-[#211e18] hover:bg-[#2c271d] border-[#f59e0b]/30 text-[#fde68a]'
+                                      : isFurn
+                                        ? 'bg-[#1d1a29] hover:bg-[#282238] border-[#c084fc]/25 text-[#e9d5ff]'
+                                        : 'bg-[#1a222d] hover:bg-[#232e3c] border-white/10 text-[#dce3ec]'
                           }`}
                         >
                           <span className="text-[11px] font-bold truncate w-full flex items-center gap-0.5">
+                            {isFarmPlot && <Sprout className="w-2.5 h-2.5 text-[#4ade80] shrink-0" />}
+                            {isCookingCounter && <ChefHat className="w-2.5 h-2.5 text-[#fb923c] shrink-0" />}
+                            {isWorkbench && <Hammer className="w-2.5 h-2.5 text-[#facc15] shrink-0" />}
                             {isLighting && <Flame className="w-2.5 h-2.5 text-[#fbbf24] shrink-0" />}
                             {isFurn && <Sofa className="w-2.5 h-2.5 text-[#c084fc] shrink-0" />}
                             <span className="truncate">{bp.shortName}</span>
@@ -2685,24 +2843,49 @@ export const GameHud: React.FC<GameHudProps> = ({
                     const isWall =
                       sel.kind === 'wall' ||
                       sel.kind === 'half_wall' ||
+                      sel.kind === 'gable_wall' ||
+                      sel.kind === 'arch_wall' ||
                       sel.kind === 'fence' ||
                       sel.kind === 'doorway' ||
                       sel.kind === 'door' ||
-                      sel.kind === 'window_wall';
+                      sel.kind === 'fence_gate' ||
+                      sel.kind === 'double_gate' ||
+                      sel.kind === 'window_wall' ||
+                      sel.kind === 'shutter_window';
                     const isTop =
-                      sel.kind === 'ceiling' || sel.kind === 'flat_roof' || sel.kind === 'roof';
+                      sel.kind === 'ceiling' ||
+                      sel.kind === 'flat_roof' ||
+                      sel.kind === 'roof' ||
+                      sel.kind === 'hip_roof';
                     const canRotatePiece =
                       sel.kind === 'roof' ||
+                      sel.kind === 'hip_roof' ||
                       sel.kind === 'flat_roof' ||
                       sel.kind === 'stairs' ||
                       sel.kind === 'floor' ||
+                      sel.kind === 'balcony' ||
+                      sel.kind === 'porch_stairs' ||
+                      sel.kind === 'bridge_deck' ||
+                      sel.kind === 'treehouse_deck' ||
+                      sel.kind === 'gazebo' ||
                       sel.kind === 'ceiling' ||
                       sel.kind === 'wall_torch' ||
+                      sel.kind === 'banner' ||
                       sel.kind === 'ceiling_light' ||
                       sel.kind === 'bed' ||
                       sel.kind === 'chair' ||
+                      sel.kind === 'sofa' ||
                       sel.kind === 'table' ||
-                      sel.kind === 'cabinet';
+                      sel.kind === 'cabinet' ||
+                      sel.kind === 'bookshelf' ||
+                      sel.kind === 'rug' ||
+                      sel.kind === 'fireplace' ||
+                      sel.kind === 'garden_lantern' ||
+                      sel.kind === 'planter' ||
+                      sel.kind === 'campfire_pit' ||
+                      sel.kind === 'farm_plot' ||
+                      sel.kind === 'cooking_counter' ||
+                      sel.kind === 'workbench';
                     const activeColorLabel =
                       HOUSING_COLORS.find((c) => c.id === sel.color)?.label ?? '원색';
                     const durPct = Math.round(
@@ -2780,7 +2963,9 @@ export const GameHud: React.FC<GameHudProps> = ({
                               <span>부품 복사 (C)</span>
                             </button>
 
-                            {sel.kind === 'door' && (
+                            {(sel.kind === 'door' ||
+                              sel.kind === 'fence_gate' ||
+                              sel.kind === 'double_gate') && (
                               <button
                                 type="button"
                                 onClick={onToggleDoor}
@@ -2848,11 +3033,16 @@ export const GameHud: React.FC<GameHudProps> = ({
                                 {(
                                   [
                                     { kind: 'wall', label: '벽' },
-                                    { kind: 'half_wall', label: '반벽(1/2)' },
-                                    { kind: 'fence', label: '방어 울타리' },
+                                    { kind: 'half_wall', label: '반벽' },
+                                    { kind: 'gable_wall', label: '박공벽' },
+                                    { kind: 'arch_wall', label: '아치벽' },
+                                    { kind: 'fence', label: '울타리' },
+                                    { kind: 'fence_gate', label: '울타리문' },
                                     { kind: 'doorway', label: '출입구' },
                                     { kind: 'door', label: '문' },
-                                    { kind: 'window_wall', label: '투명 창문' },
+                                    { kind: 'double_gate', label: '이중대문' },
+                                    { kind: 'window_wall', label: '창문' },
+                                    { kind: 'shutter_window', label: '덧문창' },
                                   ] as const
                                 ).map((opt) => (
                                   <button
@@ -2879,6 +3069,7 @@ export const GameHud: React.FC<GameHudProps> = ({
                                     { kind: 'ceiling', label: '평천장' },
                                     { kind: 'flat_roof', label: '평지붕' },
                                     { kind: 'roof', label: '경사지붕' },
+                                    { kind: 'hip_roof', label: '모임지붕' },
                                   ] as const
                                 ).map((opt) => (
                                   <button
@@ -2928,9 +3119,92 @@ export const GameHud: React.FC<GameHudProps> = ({
                             className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#341d22] hover:bg-[#49262e] border border-[#f87171]/40 text-[#fca5a5] font-semibold cursor-pointer whitespace-nowrap"
                           >
                             <Trash2 className="w-3.5 h-3.5" />
-                            <span>제거 (100% 반환)</span>
+                            <span>
+                              {sel.kind === 'workbench' || sel.kind === 'cooking_counter'
+                                ? '회수 (가방 보관)'
+                                : '제거 (100% 반환)'}
+                            </span>
                           </button>
                         </div>
+
+                        {/* Farm Plot Crop Management Row */}
+                        {sel.kind === 'farm_plot' && (
+                          <div className="flex flex-wrap items-center justify-between gap-2 pt-1.5 border-t border-white/8">
+                            {sel.farmSeed ? (
+                              (() => {
+                                const cropSpec = SEED_CATALOG.find((s) => s.id === sel.farmSeed);
+                                const pct = Math.min(100, Math.round((sel.farmProgress ?? 0) * 100));
+                                const ready = (sel.farmProgress ?? 0) >= 1;
+                                return (
+                                  <div className="flex flex-wrap items-center gap-2">
+                                    <span className="flex items-center gap-1 px-2 py-0.5 rounded bg-[#142c1e] border border-[#4ade80]/35 text-[11px] font-bold text-[#86efac]">
+                                      <Sprout className="w-3.5 h-3.5" />
+                                      <span>{cropSpec?.shortLabel || sel.farmSeed}</span>
+                                    </span>
+                                    <span className="text-[11px] font-mono-num text-[#cbd5e1]">
+                                      성장 {pct}%
+                                    </span>
+                                    {sel.farmWatered && (
+                                      <span className="flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-[#152d3e] text-[10px] text-[#7dd3fc]">
+                                        <Droplets className="w-3 h-3" />
+                                        수분 충분
+                                      </span>
+                                    )}
+                                    {ready ? (
+                                      <button
+                                        type="button"
+                                        onClick={() => onHarvestFarmTile?.(sel.id)}
+                                        className="px-2.5 py-1 rounded bg-[#22c55e] hover:bg-[#4ade80] text-[#052e16] text-[11px] font-bold cursor-pointer"
+                                      >
+                                        작물 수확하기
+                                      </button>
+                                    ) : (
+                                      !sel.farmWatered && (
+                                        <button
+                                          type="button"
+                                          onClick={() => onWaterFarmTile?.(sel.id)}
+                                          className="flex items-center gap-1 px-2.5 py-1 rounded bg-[#0284c7] hover:bg-[#0ea5e9] text-white text-[11px] font-bold cursor-pointer"
+                                        >
+                                          <Droplets className="w-3 h-3" />
+                                          <span>물 주기</span>
+                                        </button>
+                                      )
+                                    )}
+                                  </div>
+                                );
+                              })()
+                            ) : (
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span className="text-[11px] text-[#86efac] font-semibold mr-1">
+                                  씨앗 심기:
+                                </span>
+                                {SEED_CATALOG.map((seed) => {
+                                  const count = hud.inventory[seed.id] ?? 0;
+                                  const canPlant = isCreative || count >= 1;
+                                  return (
+                                    <button
+                                      key={seed.id}
+                                      type="button"
+                                      disabled={!canPlant}
+                                      onClick={() => onPlantFarmSeed?.(sel.id, seed.id)}
+                                      className={`flex items-center gap-1 px-2 py-1 rounded border text-[11px] transition-colors ${
+                                        canPlant
+                                          ? 'bg-[#142c1e] hover:bg-[#1c3d2a] border-[#4ade80]/40 text-[#dcfce7] cursor-pointer'
+                                          : 'bg-[#1a2029] border-white/10 text-[#64748b] cursor-not-allowed'
+                                      }`}
+                                    >
+                                      <Sprout className="w-3 h-3" style={{ color: seed.accentHex }} />
+                                      <span>{seed.shortLabel}</span>
+                                      <span className="font-mono-num text-[10px] opacity-80">
+                                        ({isCreative ? '∞' : count})
+                                      </span>
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                            )}
+                          </div>
+                        )}
 
                         {/* Edit Row 2: Post-Placement Color Change + Connected Structure Batch Paint */}
                         <div className="flex flex-wrap items-center justify-between gap-2 pt-1.5 border-t border-white/8">
@@ -3302,135 +3576,287 @@ export const GameHud: React.FC<GameHudProps> = ({
         )}
 
         {/* Main Integrated Panel: Exposed Inventory Row + 6-Slot Shortcut Bar */}
-        {/* WARRIOR UNIQUE ACTIVE SKILLS STRIP (Q · E · R · T — hidden on compact mobile when touch controls show skills) */}
-        {!housingActive && !dockCollapsed && !mobileTouchEnabled && hud.warriorSkills.length > 0 && (
-          <div className="mb-1.5 flex flex-col items-center gap-1">
-            {hud.warcryBuffRemaining > 0 && (
-              <div
-                className="flex items-center gap-2 px-3 py-1 rounded-lg bg-[#231d10]/94 border text-[11px] font-semibold shadow"
-                style={{
-                  borderColor: `${buffSkillSpec.accentHex}88`,
-                  color: buffSkillSpec.accentHex,
-                }}
-              >
-                <Shield className="w-3.5 h-3.5" />
-                <span>{buffSkillSpec.name} 활성</span>
-                <span className="font-mono-num text-[#fef08a]">
-                  {hud.warcryBuffRemaining.toFixed(1)}s
-                </span>
-              </div>
-            )}
+        {/* CLASS ACTIVE SKILLS & SUMMONS STRIP (Q · E · R · T — hidden on compact mobile when touch controls show skills) */}
+        {!housingActive && !dockCollapsed && !mobileTouchEnabled && hud.warriorSkills.length > 0 && (() => {
+          const renderedSlots: EffectiveSkillSlotHud[] =
+            hud.effectiveSkillSlots && hud.effectiveSkillSlots.length === 4
+              ? hud.effectiveSkillSlots
+              : (['Q', 'E', 'R', 'T'] as const).map((hotkeyLabel, slotIdx) => {
+                  const slotSkillId =
+                    hud.equippedSkillSlots?.[slotIdx] ?? classSkills[slotIdx]?.id ?? 'whirlwind';
+                  const spec = getAnySkillSpec(hud.playerClass, slotSkillId);
+                  const snap =
+                    hud.warriorSkills.find((s) => s.id === spec.id) || hud.warriorSkills[slotIdx];
+                  return {
+                    slotIndex: slotIdx,
+                    hotkey: hotkeyLabel,
+                    mode: slotSkillId.startsWith('summon:') ? 'summon_card' : 'player',
+                    skillId: spec.id,
+                    name: spec.name,
+                    shortName: spec.shortName,
+                    description: spec.description,
+                    accentHex: spec.accentHex,
+                    staminaCost: spec.staminaCost,
+                    cooldownRemaining: snap?.cooldownRemaining ?? 0,
+                    cooldownTotal: snap?.cooldownTotal ?? spec.baseCooldown,
+                  };
+                });
 
-            <div className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-[#11171f]/92 border border-white/12 shadow-lg">
-              {classSkills.map((spec) => {
-                const snap = hud.warriorSkills.find((s) => s.id === spec.id);
-                const cd = snap?.cooldownRemaining ?? 0;
-                const cdTotal = snap?.cooldownTotal ?? spec.baseCooldown;
-                const cdPct = cd > 0 ? Math.min(1, cd / Math.max(cdTotal, 0.1)) : 0;
-                const enoughStamina = hud.stamina >= spec.staminaCost;
-                const ready = cd <= 0.05 && enoughStamina;
+          return (
+            <div className="mb-1.5 flex flex-col items-center gap-1">
+              {hud.warcryBuffRemaining > 0 && (
+                <div
+                  className="flex items-center gap-2 px-3 py-1 rounded-lg bg-[#231d10]/94 border text-[11px] font-semibold shadow"
+                  style={{
+                    borderColor: `${buffSkillSpec.accentHex}88`,
+                    color: buffSkillSpec.accentHex,
+                  }}
+                >
+                  <Shield className="w-3.5 h-3.5" />
+                  <span>{buffSkillSpec.name} 활성</span>
+                  <span className="font-mono-num text-[#fef08a] tabular-nums">
+                    {hud.warcryBuffRemaining.toFixed(1)}s
+                  </span>
+                </div>
+              )}
 
-                const icon =
-                  hud.playerClass === 'archer' ? (
-                    spec.id === 'whirlwind' ? (
-                      <Crosshair className="w-3.5 h-3.5" style={{ color: spec.accentHex }} />
-                    ) : spec.id === 'vanguard_dash' ? (
-                      <Zap className="w-3.5 h-3.5" style={{ color: spec.accentHex }} />
-                    ) : spec.id === 'earthbreaker' ? (
-                      <Sparkles className="w-3.5 h-3.5" style={{ color: spec.accentHex }} />
+              {(hud.playerClass === 'summoner' || hud.activeSummons.length > 0) && (
+                <div className="flex flex-wrap items-center justify-center gap-1.5 px-2.5 py-1 rounded-xl bg-[#150f22]/94 border border-[#a855f7]/45 shadow-md text-[11px]">
+                  <span className="font-bold text-[#d8b4fe] font-mono-num tabular-nums whitespace-nowrap">
+                    소환 망령 {hud.activeSummons.length}/2
+                  </span>
+                  {hud.activeSummons.length === 0 ? (
+                    <span className="text-[10px] text-[#94a3b8] whitespace-nowrap">
+                      체력 50%↓ 몹·영혼에 F 포획 → K 스킬 인벤 장착
+                    </span>
+                  ) : (
+                    <>
+                      {hud.activeSummons.map((sum, sIdx) => {
+                        const hpRatio = Math.max(0, Math.min(1, sum.hp / Math.max(sum.maxHp, 1)));
+                        return (
+                          <div
+                            key={sum.uid}
+                            className="flex items-center gap-1.5 px-2 py-0.5 rounded-lg bg-[#1e1530] border border-[#a855f7]/40"
+                          >
+                            <span className="font-bold text-[#f3e8ff] whitespace-nowrap">
+                              {sIdx + 1}. {sum.name}
+                            </span>
+                            <div className="w-12 h-1.5 rounded-full bg-[#2e2046] overflow-hidden">
+                              <div
+                                className="h-full origin-left"
+                                style={{
+                                  transform: `scaleX(${hpRatio})`,
+                                  backgroundColor: sum.accentHex || '#a855f7',
+                                }}
+                              />
+                            </div>
+                            <span className="text-[9px] font-mono-num text-[#cbd5e1] tabular-nums">
+                              {sum.hp}
+                            </span>
+                            {onDismissSummon && (
+                              <button
+                                type="button"
+                                onClick={() => onDismissSummon(sIdx)}
+                                title={`${sum.name} 귀환`}
+                                className="text-[#cbd5e1] hover:text-[#fca5a5] cursor-pointer"
+                              >
+                                <X className="w-3 h-3" />
+                              </button>
+                            )}
+                          </div>
+                        );
+                      })}
+                      {onDismissSummon && (
+                        <button
+                          type="button"
+                          onClick={() => onDismissSummon()}
+                          className="px-2 py-0.5 rounded bg-[#2a1d42] hover:bg-[#3b285e] text-[10px] font-semibold text-[#e9d5ff] cursor-pointer whitespace-nowrap"
+                        >
+                          [C] 전체 귀환
+                        </button>
+                      )}
+                    </>
+                  )}
+                </div>
+              )}
+
+              <div className="flex flex-wrap items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-xl rpg-hud-panel rpg-hud-gold-rim">
+                {renderedSlots.map((slot, slotIdx) => {
+                  const cd = slot.cooldownRemaining;
+                  const cdTotal = slot.cooldownTotal;
+                  const cdPct = cd > 0 ? Math.min(1, cd / Math.max(cdTotal, 0.1)) : 0;
+                  const enoughStamina = hud.stamina >= slot.staminaCost;
+                  const ready = cd <= 0.05 && enoughStamina;
+                  const isMonsterSkill = slot.mode === 'monster_skill';
+                  const isSummonCard = slot.mode === 'summon_card';
+                  const isWater = slot.skillId === 'tidal_slash' || slot.skillId === 'abyssal_vortex';
+                  const snap =
+                    !isMonsterSkill
+                      ? hud.warriorSkills.find((s) => s.id === slot.skillId)
+                      : undefined;
+
+                  const icon = isMonsterSkill || isSummonCard ? (
+                    <Sparkles className="w-3.5 h-3.5" style={{ color: slot.accentHex }} />
+                  ) : slot.skillId === 'tidal_slash' ? (
+                    <Waves className="w-3.5 h-3.5" style={{ color: slot.accentHex }} />
+                  ) : slot.skillId === 'abyssal_vortex' ? (
+                    <Droplets className="w-3.5 h-3.5" style={{ color: slot.accentHex }} />
+                  ) : hud.playerClass === 'archer' ? (
+                    slot.skillId === 'whirlwind' ? (
+                      <Crosshair className="w-3.5 h-3.5" style={{ color: slot.accentHex }} />
+                    ) : slot.skillId === 'vanguard_dash' ? (
+                      <Zap className="w-3.5 h-3.5" style={{ color: slot.accentHex }} />
+                    ) : slot.skillId === 'earthbreaker' ? (
+                      <Sparkles className="w-3.5 h-3.5" style={{ color: slot.accentHex }} />
                     ) : (
-                      <Shield className="w-3.5 h-3.5" style={{ color: spec.accentHex }} />
+                      <Shield className="w-3.5 h-3.5" style={{ color: slot.accentHex }} />
                     )
                   ) : hud.playerClass === 'healer' ? (
-                    spec.id === 'whirlwind' ? (
-                      <Sparkles className="w-3.5 h-3.5" style={{ color: spec.accentHex }} />
-                    ) : spec.id === 'vanguard_dash' ? (
-                      <Heart className="w-3.5 h-3.5" style={{ color: spec.accentHex }} />
-                    ) : spec.id === 'earthbreaker' ? (
-                      <Flame className="w-3.5 h-3.5" style={{ color: spec.accentHex }} />
+                    slot.skillId === 'whirlwind' ? (
+                      <Sparkles className="w-3.5 h-3.5" style={{ color: slot.accentHex }} />
+                    ) : slot.skillId === 'vanguard_dash' ? (
+                      <Heart className="w-3.5 h-3.5" style={{ color: slot.accentHex }} />
+                    ) : slot.skillId === 'earthbreaker' ? (
+                      <Flame className="w-3.5 h-3.5" style={{ color: slot.accentHex }} />
                     ) : (
-                      <Shield className="w-3.5 h-3.5" style={{ color: spec.accentHex }} />
+                      <Shield className="w-3.5 h-3.5" style={{ color: slot.accentHex }} />
                     )
                   ) : hud.playerClass === 'mage' ? (
-                    spec.id === 'whirlwind' ? (
-                      <Wand2 className="w-3.5 h-3.5" style={{ color: spec.accentHex }} />
-                    ) : spec.id === 'vanguard_dash' ? (
-                      <Sparkles className="w-3.5 h-3.5" style={{ color: spec.accentHex }} />
-                    ) : spec.id === 'earthbreaker' ? (
-                      <Flame className="w-3.5 h-3.5" style={{ color: spec.accentHex }} />
+                    slot.skillId === 'whirlwind' ? (
+                      <Wand2 className="w-3.5 h-3.5" style={{ color: slot.accentHex }} />
+                    ) : slot.skillId === 'vanguard_dash' ? (
+                      <Sparkles className="w-3.5 h-3.5" style={{ color: slot.accentHex }} />
+                    ) : slot.skillId === 'earthbreaker' ? (
+                      <Flame className="w-3.5 h-3.5" style={{ color: slot.accentHex }} />
                     ) : (
-                      <Shield className="w-3.5 h-3.5" style={{ color: spec.accentHex }} />
+                      <Shield className="w-3.5 h-3.5" style={{ color: slot.accentHex }} />
                     )
-                  ) : spec.id === 'whirlwind' ? (
-                    <Swords className="w-3.5 h-3.5" style={{ color: spec.accentHex }} />
-                  ) : spec.id === 'vanguard_dash' ? (
-                    <Zap className="w-3.5 h-3.5" style={{ color: spec.accentHex }} />
-                  ) : spec.id === 'earthbreaker' ? (
-                    <Flame className="w-3.5 h-3.5" style={{ color: spec.accentHex }} />
+                  ) : hud.playerClass === 'martial_artist' ? (
+                    slot.skillId === 'whirlwind' || slot.skillId === 'earthbreaker' ? (
+                      <Flame className="w-3.5 h-3.5" style={{ color: slot.accentHex }} />
+                    ) : slot.skillId === 'vanguard_dash' ? (
+                      <Zap className="w-3.5 h-3.5" style={{ color: slot.accentHex }} />
+                    ) : (
+                      <Crown className="w-3.5 h-3.5" style={{ color: slot.accentHex }} />
+                    )
+                  ) : hud.playerClass === 'spellblade' ? (
+                    slot.skillId === 'whirlwind' ? (
+                      <Swords className="w-3.5 h-3.5" style={{ color: slot.accentHex }} />
+                    ) : slot.skillId === 'vanguard_dash' ? (
+                      <Zap className="w-3.5 h-3.5" style={{ color: slot.accentHex }} />
+                    ) : slot.skillId === 'earthbreaker' ? (
+                      <Sparkles className="w-3.5 h-3.5" style={{ color: slot.accentHex }} />
+                    ) : (
+                      <Shield className="w-3.5 h-3.5" style={{ color: slot.accentHex }} />
+                    )
+                  ) : hud.playerClass === 'summoner' ? (
+                    slot.skillId === 'whirlwind' ? (
+                      <Flame className="w-3.5 h-3.5" style={{ color: slot.accentHex }} />
+                    ) : slot.skillId === 'vanguard_dash' ? (
+                      <Zap className="w-3.5 h-3.5" style={{ color: slot.accentHex }} />
+                    ) : slot.skillId === 'earthbreaker' ? (
+                      <Sparkles className="w-3.5 h-3.5" style={{ color: slot.accentHex }} />
+                    ) : (
+                      <Crown className="w-3.5 h-3.5" style={{ color: slot.accentHex }} />
+                    )
+                  ) : slot.skillId === 'whirlwind' ? (
+                    <Swords className="w-3.5 h-3.5" style={{ color: slot.accentHex }} />
+                  ) : slot.skillId === 'vanguard_dash' ? (
+                    <Zap className="w-3.5 h-3.5" style={{ color: slot.accentHex }} />
+                  ) : slot.skillId === 'earthbreaker' ? (
+                    <Flame className="w-3.5 h-3.5" style={{ color: slot.accentHex }} />
                   ) : (
-                    <Shield className="w-3.5 h-3.5" style={{ color: spec.accentHex }} />
+                    <Shield className="w-3.5 h-3.5" style={{ color: slot.accentHex }} />
                   );
 
-                return (
-                  <button
-                    key={spec.id}
-                    type="button"
-                    onClick={() => onCastSkill(spec.id)}
-                    title={`${spec.name} (단축키 ${spec.hotkey} · 마스터리 Lv.${snap?.rank ?? 1} · 기력 ${spec.staminaCost}) — ${spec.description}`}
-                    className={`relative overflow-hidden flex items-center gap-2 px-2.5 py-1.5 rounded-lg border transition-colors cursor-pointer min-w-[104px] ${
-                      ready
-                        ? 'bg-[#1a222d] hover:bg-[#243040] border-white/15'
-                        : 'bg-[#131820] border-white/8 opacity-75'
-                    }`}
-                  >
-                    {cd > 0 && (
-                      <div
-                        className="absolute inset-0 bg-[#0a0e14]/75 origin-bottom pointer-events-none"
-                        style={{ transform: `scaleY(${cdPct})` }}
-                      />
-                    )}
-                    <span className="relative z-10 inline-flex items-center justify-center w-5 h-5 rounded bg-[#273242] font-mono-num text-[11px] font-bold text-[#f7f3ea] shrink-0">
-                      {spec.hotkey}
-                    </span>
-                    <div className="relative z-10 flex flex-col items-start min-w-0">
-                      <div className="flex items-center gap-1">
-                        {icon}
-                        <span className="text-[11px] font-semibold text-[#f7f3ea] whitespace-nowrap">
-                          {spec.shortName}
+                  return (
+                    <button
+                      key={`${slotIdx}-${slot.skillId}`}
+                      type="button"
+                      onClick={() => {
+                        if (onTriggerSkillSlot) {
+                          onTriggerSkillSlot(slotIdx);
+                        } else if (!isMonsterSkill) {
+                          onCastSkill(slot.skillId as AnySkillId);
+                        }
+                      }}
+                      title={`${slot.name} (단축키 ${slot.hotkey} · 기력 ${slot.staminaCost}) — ${slot.description}`}
+                      style={
+                        ready && (isMonsterSkill || isSummonCard)
+                          ? { borderColor: `${slot.accentHex}88` }
+                          : undefined
+                      }
+                      className={`relative overflow-hidden flex items-center gap-1.5 px-[clamp(6px,1.1vw,10px)] py-1.5 rounded-lg border transition-colors cursor-pointer min-w-[clamp(78px,10.5vw,106px)] ${
+                        ready
+                          ? isMonsterSkill || isSummonCard
+                            ? 'bg-[#1c142a] hover:bg-[#271b3b]'
+                            : isWater
+                              ? 'bg-[#122434] hover:bg-[#183349] border-[#38bdf8]/45'
+                              : 'bg-[#1a222d] hover:bg-[#243040] border-white/15'
+                          : 'bg-[#131820] border-white/8 opacity-75'
+                      }`}
+                    >
+                      {cd > 0 && (
+                        <div
+                          className="absolute inset-0 bg-[#0a0e14]/75 origin-bottom pointer-events-none"
+                          style={{ transform: `scaleY(${cdPct})` }}
+                        />
+                      )}
+                      <span className="relative z-10 inline-flex items-center justify-center w-5 h-5 rounded bg-[#273242] font-mono-num text-[11px] font-bold text-[#f7f3ea] shrink-0">
+                        {slot.hotkey}
+                      </span>
+                      <div className="relative z-10 flex flex-col items-start min-w-0">
+                        <div className="flex items-center gap-1">
+                          {icon}
+                          <span className="text-[11px] font-semibold text-[#f7f3ea] whitespace-nowrap">
+                            {slot.shortName}
+                          </span>
+                        </div>
+                        <span className="text-[9px] font-mono-num text-[#94a3b8] tabular-nums whitespace-nowrap">
+                          {cd > 0
+                            ? `${cd.toFixed(1)}초 대기`
+                            : isMonsterSkill && slot.summonName
+                              ? `${slot.summonName} · S${slot.staminaCost}`
+                              : isSummonCard
+                                ? `소환 · S${slot.staminaCost}`
+                                : `Lv.${snap?.rank ?? 1} · S${slot.staminaCost}`}
                         </span>
                       </div>
-                      <span className="text-[9px] font-mono-num text-[#94a3b8]">
-                        {cd > 0 ? `${cd.toFixed(1)}초 대기` : `Lv.${snap?.rank ?? 1} · S${spec.staminaCost}`}
-                      </span>
-                    </div>
-                  </button>
-                );
-              })}
+                    </button>
+                  );
+                })}
 
-              <button
-                type="button"
-                onClick={onToggleMastery}
-                title={`${classSpec.name} 스킬 마스터리 및 4대 숙련도 창 열기 (단축키 K)`}
-                className={`flex flex-col items-center justify-center px-2.5 py-1 rounded-lg border transition-colors cursor-pointer whitespace-nowrap ${
-                  hud.skillMasteryPoints > 0
-                    ? 'bg-[#2a2212] hover:bg-[#382d17] border-[#e6b43c]/65 text-[#fde047]'
-                    : 'bg-[#1a222d] hover:bg-[#243040] border-white/12 text-[#cbd5e1]'
-                }`}
-              >
-                <div className="flex items-center gap-1 text-[11px] font-bold">
-                  <Crown className="w-3.5 h-3.5" />
-                  <span>숙련(K)</span>
-                </div>
-                <span className="text-[9px] font-mono-num">
-                  {hud.skillMasteryPoints > 0 ? `+${hud.skillMasteryPoints}P 강화` : '마스터리'}
-                </span>
-              </button>
+                <button
+                  type="button"
+                  onClick={onToggleMastery}
+                  title={`${classSpec.name} 전직 · 스킬 마스터리 · 인벤토리 창 열기 (단축키 K)`}
+                  className={`flex flex-col items-center justify-center px-2.5 py-1 rounded-lg border transition-colors cursor-pointer whitespace-nowrap ${
+                    hud.skillMasteryPoints > 0
+                      ? 'bg-[#2a2212] hover:bg-[#382d17] border-[#e6b43c]/65 text-[#fde047]'
+                      : 'bg-[#1a222d] hover:bg-[#243040] border-white/12 text-[#cbd5e1]'
+                  }`}
+                >
+                  <div className="flex items-center gap-1 text-[11px] font-bold">
+                    <Crown className="w-3.5 h-3.5" />
+                    <span>전직·숙련(K)</span>
+                  </div>
+                  <span className="text-[9px] font-mono-num tabular-nums">
+                    {hud.skillMasteryPoints > 0 ? `+${hud.skillMasteryPoints}P 강화` : '마스터리'}
+                  </span>
+                </button>
+              </div>
             </div>
-          </div>
-        )}
+          );
+        })()}
 
         {!dockCollapsed && !(isCompactMobile && housingActive) && (
-        <div className="w-full flex flex-col gap-1.5 sm:gap-2 px-2.5 sm:px-3.5 py-2 rounded-xl bg-[#0d1219]/92 border border-white/14 shadow-2xl">
+        <div
+          className={`w-full flex flex-col ${
+            isCompactMobile
+              ? 'gap-1 px-2 py-1.5'
+              : 'gap-1.5 px-[clamp(8px,1.8vw,14px)] py-2'
+          } rounded-xl rpg-hud-panel rpg-hud-gold-rim`}
+        >
           {/* Sleek Food Picker Popover (8 collectible foods) */}
           {foodPickerOpen && (
             <div className="pb-2 mb-1 border-b border-white/10">
@@ -3448,7 +3874,7 @@ export const GameHud: React.FC<GameHudProps> = ({
                   <X className="w-3.5 h-3.5" />
                 </button>
               </div>
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 max-h-[160px] overflow-y-auto">
                 {FOOD_CATALOG.map((food) => {
                   const cnt = hud.inventory[food.id] ?? 0;
                   const isSelected = hud.selectedFood === food.id;
@@ -3501,17 +3927,27 @@ export const GameHud: React.FC<GameHudProps> = ({
             </div>
           )}
 
-          {/* Top Row: Exposed Inventory Readout + Auto-Weapon & Hotbar Config Toggles */}
-          <div className="flex items-center justify-between gap-2 pb-1.5 border-b border-white/10 overflow-x-auto no-scrollbar">
-            <div className="flex items-center gap-2.5 sm:gap-3 shrink-0">
+          {/* Row 1 (2-Row Unclipped Dock): Exposed Inventory & Food Counters */}
+          <div
+            className={`flex ${
+              isCompactMobile
+                ? 'flex-nowrap overflow-x-auto no-scrollbar justify-start pb-1'
+                : 'flex-wrap items-center justify-center sm:justify-between pb-1.5'
+            } items-center gap-x-2.5 gap-y-1 border-b border-white/10`}
+          >
+            <div
+              className={`flex ${
+                isCompactMobile ? 'flex-nowrap shrink-0' : 'flex-wrap justify-center'
+              } items-center gap-x-2.5 gap-y-1`}
+            >
               <button
                 type="button"
                 onClick={() => onOpenWorkshop('inventory')}
                 title="인벤토리 · 장비 창 열기 (I)"
-                className="flex items-center gap-1 text-[11px] font-semibold text-[#94a3b8] hover:text-[#f7f3ea] transition-colors cursor-pointer whitespace-nowrap"
+                className="flex items-center gap-1 px-1.5 py-0.5 rounded bg-[#182433] hover:bg-[#223246] border border-[#7dd3fc]/30 text-[11px] font-semibold text-[#bae6fd] transition-colors cursor-pointer whitespace-nowrap"
               >
                 <Backpack className="w-3.5 h-3.5 text-[#7dd3fc]" />
-                <span>가방</span>
+                <span>가방(I)</span>
               </button>
 
               <div className="flex items-center gap-1 whitespace-nowrap" title="원목">
@@ -3547,8 +3983,6 @@ export const GameHud: React.FC<GameHudProps> = ({
                 <span className="text-xs font-bold font-mono-num text-[#67e8f9]">{hud.inventory.crystal}</span>
               </div>
 
-              <span className="text-white/15">|</span>
-
               <button
                 type="button"
                 onClick={() => {
@@ -3568,26 +4002,53 @@ export const GameHud: React.FC<GameHudProps> = ({
                 <span className="text-xs font-bold font-mono-num text-[#fb923c]">{totalFoodCount}</span>
               </button>
 
-              <div className="hidden md:flex items-center gap-1 whitespace-nowrap" title="몬스터 가죽">
+              <div className="flex items-center gap-1 whitespace-nowrap" title="몬스터 가죽">
                 <span className="w-2 h-2 rounded-sm bg-[#b87342] border border-[#eab686]" />
-                <span className="text-[11px] text-[#b8c0cc]">가죽</span>
+                <span className="hidden md:inline text-[11px] text-[#b8c0cc]">가죽</span>
                 <span className="text-xs font-bold font-mono-num text-[#fdba74]">{hud.inventory.leather}</span>
               </div>
 
-              <div className="hidden md:flex items-center gap-1 whitespace-nowrap" title="야수 송곳니">
+              <div className="flex items-center gap-1 whitespace-nowrap" title="야수 송곳니">
                 <span className="w-2 h-2 rounded-sm bg-[#e5dcc5] border border-[#fff7e6]" />
-                <span className="text-[11px] text-[#b8c0cc]">송곳니</span>
+                <span className="hidden md:inline text-[11px] text-[#b8c0cc]">송곳니</span>
                 <span className="text-xs font-bold font-mono-num text-[#fef3c7]">{hud.inventory.fang}</span>
               </div>
 
-              <div className="hidden lg:flex items-center gap-1 whitespace-nowrap" title="마력 정수">
+              <div className="flex items-center gap-1 whitespace-nowrap" title="마력 정수">
                 <span className="w-2 h-2 rounded-full bg-[#34d399] border border-[#a7f3d0]" />
-                <span className="text-[11px] text-[#b8c0cc]">정수</span>
+                <span className="hidden md:inline text-[11px] text-[#b8c0cc]">정수</span>
                 <span className="text-xs font-bold font-mono-num text-[#6ee7b7]">{hud.inventory.essence}</span>
               </div>
             </div>
+          </div>
 
-            <div className="flex items-center gap-1.5 shrink-0">
+          {/* Row 2 (2-Row Unclipped Dock): Housing, Mastery, Emote, Map, Auto-Weapon, Slot, Env */}
+          <div
+            className={`flex ${
+              isCompactMobile
+                ? 'flex-nowrap overflow-x-auto no-scrollbar justify-start pb-1'
+                : 'flex-wrap items-center justify-center sm:justify-between pb-1.5'
+            } items-center gap-1.5 border-b border-white/10`}
+          >
+            <div
+              className={`flex ${
+                isCompactMobile ? 'flex-nowrap shrink-0' : 'flex-wrap justify-center'
+              } items-center gap-1.5`}
+            >
+              <button
+                type="button"
+                onClick={onToggleHousing}
+                title="아키에이지 하우징 건축 및 설치물 수정 모드 (단축키 H)"
+                className={`flex items-center gap-1 px-2 py-1 rounded text-[11px] font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                  housingActive
+                    ? 'bg-[#173634] text-[#5df7d4] border border-[#38f2c8]/65'
+                    : 'bg-[#1c232e] hover:bg-[#263040] text-[#dce3ec]'
+                }`}
+              >
+                <Home className="w-3 h-3 text-[#38f2c8]" />
+                <span>하우징(H)</span>
+              </button>
+
               <button
                 type="button"
                 onClick={onToggleMastery}
@@ -3600,22 +4061,8 @@ export const GameHud: React.FC<GameHudProps> = ({
               >
                 <Crown className="w-3 h-3 text-[#e6b43c]" />
                 <span>
-                  숙련{hud.skillMasteryPoints > 0 ? ` +${hud.skillMasteryPoints}` : ''}
+                  숙련(K){hud.skillMasteryPoints > 0 ? ` +${hud.skillMasteryPoints}` : ''}
                 </span>
-              </button>
-
-              <button
-                type="button"
-                onClick={onToggleHousing}
-                title="아키에이지 하우징 건축 및 설치물 수정 모드 (단축키 H)"
-                className={`flex items-center gap-1 px-2 py-1 rounded text-[11px] font-semibold transition-colors cursor-pointer whitespace-nowrap ${
-                  housingActive
-                    ? 'bg-[#173634] text-[#5df7d4] border border-[#38f2c8]/65'
-                    : 'bg-[#1c232e] hover:bg-[#263040] text-[#dce3ec]'
-                }`}
-              >
-                <Home className="w-3 h-3 text-[#38f2c8]" />
-                <span>하우징</span>
               </button>
 
               <button
@@ -3629,14 +4076,36 @@ export const GameHud: React.FC<GameHudProps> = ({
                 }`}
               >
                 <Smile className="w-3 h-3" />
-                <span>감정</span>
+                <span>감정(B)</span>
               </button>
 
+              {onToggleWorldMap && (
+                <button
+                  type="button"
+                  onClick={onToggleWorldMap}
+                  title="대륙 전체 지도 열기 (단축키 M)"
+                  className={`flex items-center gap-1 px-2 py-1 rounded text-[11px] font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                    worldMapOpen
+                      ? 'bg-[#163449] text-[#bae6fd] border border-[#38bdf8]/65'
+                      : 'bg-[#1c232e] hover:bg-[#263040] text-[#dce3ec]'
+                  }`}
+                >
+                  <MapIcon className="w-3 h-3 text-[#38bdf8]" />
+                  <span>지도(M)</span>
+                </button>
+              )}
+            </div>
+
+            <div
+              className={`flex ${
+                isCompactMobile ? 'flex-nowrap shrink-0' : 'flex-wrap justify-center'
+              } items-center gap-1.5`}
+            >
               <button
                 type="button"
                 onClick={onToggleAutoEquip}
                 title="나무/바위/몬스터 접근 시 보유한 최적 장비로 자동 전환"
-                className={`hidden sm:flex items-center gap-1 px-2 py-1 rounded text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                className={`flex items-center gap-1 px-2 py-1 rounded text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap ${
                   hud.autoEquipTool
                     ? 'bg-[#182e3b] text-[#67e8f9] border border-[#62e5ff]/40'
                     : 'bg-[#1c232e] text-[#94a3b8] border border-white/8'
@@ -3675,7 +4144,7 @@ export const GameHud: React.FC<GameHudProps> = ({
                   setFoodPickerOpen(false);
                   setEnvDrawerOpen((v) => !v);
                 }}
-                className={`hidden sm:flex items-center gap-1 px-2 py-1 rounded text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                className={`flex items-center gap-1 px-2 py-1 rounded text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap ${
                   envDrawerOpen
                     ? 'bg-[#2a394a] text-[#62e5ff] border border-[#62e5ff]/40'
                     : 'bg-[#1c232e] hover:bg-[#263040] text-[#dce3ec]'
@@ -3688,7 +4157,13 @@ export const GameHud: React.FC<GameHudProps> = ({
           </div>
 
           {/* Bottom Row: 7-Slot (Survival) or 9-Slot (Creative) Customizable Shortcut Bar */}
-          <div className="flex items-center justify-start sm:justify-center gap-1 sm:gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
+          <div
+            className={`flex ${
+              isCompactMobile
+                ? 'flex-nowrap overflow-x-auto no-scrollbar justify-start sm:justify-center'
+                : 'flex-wrap sm:flex-nowrap justify-center'
+            } items-center gap-[clamp(3px,0.8vw,6px)] pb-0.5`}
+          >
             {hud.hotbarSlots.map((slotItem, idx) => {
               const meta = getHotbarOptionMeta(slotItem);
               const isWeapon = slotItem.startsWith('weapon:');
@@ -3731,8 +4206,10 @@ export const GameHud: React.FC<GameHudProps> = ({
                       : `${meta.label} (단축키 ${idx + 1} · 우클릭으로 슬롯 변경)`
                   }
                   className={`relative shrink-0 flex flex-col items-center justify-center ${
-                    wideBar ? 'w-[50px] sm:w-[62px]' : 'w-[54px] sm:w-[70px]'
-                  } h-[48px] sm:h-[54px] rounded-lg border transition-all cursor-pointer ${
+                    wideBar
+                      ? 'w-[clamp(38px,8.2vw,58px)]'
+                      : 'w-[clamp(44px,9.2vw,66px)]'
+                  } h-[clamp(44px,8.6vw,54px)] rounded-lg border transition-all cursor-pointer ${
                     isEditingThis
                       ? 'bg-[#2b2618] border-[#e6b43c] shadow-[0_0_0_1px_rgba(230,180,60,0.45)]'
                       : hotbarEditMode
@@ -3768,7 +4245,7 @@ export const GameHud: React.FC<GameHudProps> = ({
                   {/* Short Label */}
                   <span
                     className={`mt-0.5 text-[9px] sm:text-[10px] font-medium truncate ${
-                      wideBar ? 'max-w-[44px] sm:max-w-[56px]' : 'max-w-[48px] sm:max-w-[64px]'
+                      wideBar ? 'max-w-[34px] sm:max-w-[52px]' : 'max-w-[40px] sm:max-w-[60px]'
                     } ${
                       isEquipped
                         ? 'text-[#e0f8ff] font-semibold'
