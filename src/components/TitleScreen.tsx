@@ -283,118 +283,214 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
           </div>
 
           {/* CENTER HERO: High-Craft Geometric Ornament + Centered Yellow English & Korean Title + Menu Stack */}
-          <div className="my-auto flex flex-col items-center justify-center text-center pointer-events-none px-2">
-            <div className="relative flex flex-col items-center justify-center px-10 sm:px-16 py-7 sm:py-9 mb-6 sm:mb-7">
+          <div className="my-auto flex flex-col items-center justify-center text-center pointer-events-none px-2 z-10">
+            <div className="relative flex flex-col items-center justify-center px-10 sm:px-16 py-8 sm:py-10 mb-6 sm:mb-8 gpu-layer">
+              {/* High-End RPG Master Emblem & Magic Rune Circle */}
               <svg
-                viewBox="0 0 460 210"
+                viewBox="0 0 540 240"
                 fill="none"
                 aria-hidden="true"
-                className="absolute inset-0 w-full h-full pointer-events-none drop-shadow-[0_6px_22px_rgba(0,0,0,0.62)]"
+                className="absolute inset-0 w-full h-full pointer-events-none drop-shadow-[0_10px_32px_rgba(0,0,0,0.78)]"
                 preserveAspectRatio="xMidYMid meet"
               >
                 <defs>
-                  <linearGradient id="apGoldStroke" x1="0" y1="0" x2="460" y2="210" gradientUnits="userSpaceOnUse">
-                    <stop offset="0%" stopColor="#fef08a" stopOpacity="0.92" />
-                    <stop offset="48%" stopColor="#facc15" stopOpacity="0.98" />
-                    <stop offset="100%" stopColor="#d97706" stopOpacity="0.82" />
+                  {/* Master Gold Foil Gradients */}
+                  <linearGradient id="apMasterGold" x1="0" y1="0" x2="540" y2="240" gradientUnits="userSpaceOnUse">
+                    <stop offset="0%" stopColor="#fffbeb" stopOpacity="0.95" />
+                    <stop offset="25%" stopColor="#fef08a" stopOpacity="1" />
+                    <stop offset="50%" stopColor="#facc15" stopOpacity="1" />
+                    <stop offset="75%" stopColor="#d97706" stopOpacity="0.95" />
+                    <stop offset="100%" stopColor="#78350f" stopOpacity="0.88" />
                   </linearGradient>
-                  <linearGradient id="apDiamondFill" x1="230" y1="12" x2="230" y2="198" gradientUnits="userSpaceOnUse">
-                    <stop offset="0%" stopColor="#0f1722" stopOpacity="0.58" />
-                    <stop offset="50%" stopColor="#0b111a" stopOpacity="0.72" />
-                    <stop offset="100%" stopColor="#0f1722" stopOpacity="0.54" />
+
+                  <linearGradient id="apInnerGold" x1="270" y1="20" x2="270" y2="220" gradientUnits="userSpaceOnUse">
+                    <stop offset="0%" stopColor="#fef08a" stopOpacity="0.85" />
+                    <stop offset="50%" stopColor="#f59e0b" stopOpacity="0.65" />
+                    <stop offset="100%" stopColor="#b45309" stopOpacity="0.75" />
                   </linearGradient>
+
+                  <radialGradient id="apCenterAura" cx="270" cy="120" r="160" gradientUnits="userSpaceOnUse">
+                    <stop offset="0%" stopColor="#facc15" stopOpacity="0.22" />
+                    <stop offset="45%" stopColor="#0284c7" stopOpacity="0.12" />
+                    <stop offset="75%" stopColor="#0f172a" stopOpacity="0.68" />
+                    <stop offset="100%" stopColor="#070a0f" stopOpacity="0.88" />
+                  </radialGradient>
+
+                  <radialGradient id="apCoreGem" cx="270" cy="120" r="45" gradientUnits="userSpaceOnUse">
+                    <stop offset="0%" stopColor="#38bdf8" stopOpacity="0.55" />
+                    <stop offset="60%" stopColor="#0284c7" stopOpacity="0.18" />
+                    <stop offset="100%" stopColor="transparent" stopOpacity="0" />
+                  </radialGradient>
+
+                  <filter id="apGlowFilter" x="-20%" y="-20%" width="140%" height="140%">
+                    <feGaussianBlur stdDeviation="3.5" result="blur" />
+                    <feComposite in="SourceGraphic" in2="blur" operator="over" />
+                  </filter>
                 </defs>
 
+                {/* Ambient Center Aura Glow */}
+                <ellipse cx="270" cy="120" rx="220" ry="95" fill="url(#apCenterAura)" />
+                <ellipse cx="270" cy="120" rx="90" ry="70" fill="url(#apCoreGem)" />
+
+                {/* Outer Grand Octagon / Crest Frame */}
                 <polygon
-                  points="230,10 342,38 432,105 342,172 230,200 118,172 28,105 118,38"
-                  fill="url(#apDiamondFill)"
-                  stroke="url(#apGoldStroke)"
-                  strokeWidth="1.4"
-                  strokeOpacity="0.72"
+                  points="270,8 395,35 500,120 395,205 270,232 145,205 40,120 145,35"
+                  fill="rgba(10, 16, 26, 0.65)"
+                  stroke="url(#apMasterGold)"
+                  strokeWidth="1.8"
+                  strokeOpacity="0.88"
                 />
+
+                {/* Inner Beveled Rim */}
                 <polygon
-                  points="230,22 330,46 410,105 330,164 230,188 130,164 50,105 130,46"
+                  points="270,18 385,42 480,120 385,198 270,222 155,198 60,120 155,42"
                   fill="none"
                   stroke="#fde047"
-                  strokeWidth="0.75"
+                  strokeWidth="0.8"
                   strokeOpacity="0.45"
                 />
+
+                {/* Fine Intricate Geometry & Sacred Rune Circles */}
                 <circle
-                  cx="230"
-                  cy="105"
-                  r="82"
-                  stroke="#facc15"
+                  cx="270"
+                  cy="120"
+                  r="92"
+                  stroke="url(#apInnerGold)"
+                  strokeWidth="1.1"
+                  strokeOpacity="0.55"
+                  strokeDasharray="4 8 12 8"
+                  className="animate-rune-slow"
+                />
+                <circle
+                  cx="270"
+                  cy="120"
+                  r="78"
+                  stroke="#38bdf8"
                   strokeWidth="0.9"
-                  strokeOpacity="0.32"
-                  strokeDasharray="6 6"
+                  strokeOpacity="0.38"
+                  strokeDasharray="8 6"
+                  className="animate-rune-reverse"
                 />
                 <circle
-                  cx="230"
-                  cy="105"
-                  r="64"
-                  stroke="#7dd3fc"
-                  strokeWidth="0.7"
-                  strokeOpacity="0.26"
+                  cx="270"
+                  cy="120"
+                  r="62"
+                  stroke="#fef08a"
+                  strokeWidth="0.65"
+                  strokeOpacity="0.3"
                 />
-                <polygon points="230,2 238,10 230,18 222,10" fill="#facc15" />
-                <polygon points="230,192 238,200 230,208 222,200" fill="#facc15" />
-                <path d="M12 105 L28 95 L38 105 L28 115 Z" fill="#facc15" fillOpacity="0.92" />
-                <path d="M448 105 L432 95 L422 105 L432 115 Z" fill="#facc15" fillOpacity="0.92" />
-                <line x1="42" y1="105" x2="86" y2="105" stroke="#fde047" strokeWidth="1.2" strokeOpacity="0.7" />
-                <line x1="374" y1="105" x2="418" y2="105" stroke="#fde047" strokeWidth="1.2" strokeOpacity="0.7" />
-                <path d="M110 34 L126 30 L122 44" stroke="#fef08a" strokeWidth="1.3" strokeOpacity="0.75" />
-                <path d="M350 34 L334 30 L338 44" stroke="#fef08a" strokeWidth="1.3" strokeOpacity="0.75" />
-                <path d="M110 176 L126 180 L122 166" stroke="#fef08a" strokeWidth="1.3" strokeOpacity="0.75" />
-                <path d="M350 176 L334 180 L338 166" stroke="#fef08a" strokeWidth="1.3" strokeOpacity="0.75" />
+
+                {/* Cardinal Rune Diamond Crests */}
+                {/* Top North */}
+                <g transform="translate(270, 8)" filter="url(#apGlowFilter)">
+                  <polygon points="0,-7 6,0 0,7 -6,0" fill="#fef08a" />
+                  <circle cx="0" cy="0" r="1.5" fill="#1e293b" />
+                </g>
+                {/* Bottom South */}
+                <g transform="translate(270, 232)" filter="url(#apGlowFilter)">
+                  <polygon points="0,-7 6,0 0,7 -6,0" fill="#fef08a" />
+                  <circle cx="0" cy="0" r="1.5" fill="#1e293b" />
+                </g>
+                {/* West Side Wing Crest */}
+                <g transform="translate(40, 120)" filter="url(#apGlowFilter)">
+                  <path d="M-12 0 L6 -10 L14 0 L6 10 Z" fill="url(#apMasterGold)" />
+                  <polygon points="0,-4 4,0 0,4 -4,0" fill="#0f172a" />
+                </g>
+                {/* East Side Wing Crest */}
+                <g transform="translate(500, 120)" filter="url(#apGlowFilter)">
+                  <path d="M12 0 L-6 -10 L-14 0 L-6 10 Z" fill="url(#apMasterGold)" />
+                  <polygon points="0,-4 4,0 0,4 -4,0" fill="#0f172a" />
+                </g>
+
+                {/* Filigree Engraving & Rune Lines */}
+                <line x1="56" y1="120" x2="165" y2="120" stroke="url(#apMasterGold)" strokeWidth="1.2" strokeOpacity="0.75" />
+                <line x1="375" y1="120" x2="484" y2="120" stroke="url(#apMasterGold)" strokeWidth="1.2" strokeOpacity="0.75" />
+
+                {/* Decorative Rune Corner Corners */}
+                <path d="M138 31 L154 27 L150 43" stroke="#fef08a" strokeWidth="1.4" strokeOpacity="0.8" />
+                <path d="M402 31 L386 27 L390 43" stroke="#fef08a" strokeWidth="1.4" strokeOpacity="0.8" />
+                <path d="M138 209 L154 213 L150 197" stroke="#fef08a" strokeWidth="1.4" strokeOpacity="0.8" />
+                <path d="M402 209 L386 213 L390 197" stroke="#fef08a" strokeWidth="1.4" strokeOpacity="0.8" />
+
+                {/* Additional Sacred ArchePaw Pawprint Insignia Watermark in Background */}
+                <g opacity="0.14" transform="translate(270, 120) scale(1.1)">
+                  <ellipse cx="0" cy="8" rx="14" ry="11" fill="#facc15" />
+                  <ellipse cx="-13" cy="-7" rx="5" ry="6.5" transform="rotate(-18 -13 -7)" fill="#facc15" />
+                  <ellipse cx="-4.5" cy="-14" rx="4.8" ry="7" transform="rotate(-6 -4.5 -14)" fill="#facc15" />
+                  <ellipse cx="4.5" cy="-14" rx="4.8" ry="7" transform="rotate(6 4.5 -14)" fill="#facc15" />
+                  <ellipse cx="13" cy="-7" rx="5" ry="6.5" transform="rotate(18 13 -7)" fill="#facc15" />
+                </g>
               </svg>
 
+              {/* Title & Subtitle Typography Stack */}
               <div className="relative z-10 flex flex-col items-center">
-                <span className="font-display text-xs sm:text-sm tracking-[0.34em] text-[#facc15] font-bold drop-shadow-[0_2px_10px_rgba(250,204,21,0.35)]">
-                  ARCHEPAW SANDBOX
-                </span>
-                <span className="mt-1 font-display text-xs sm:text-sm tracking-[0.34em] text-[#facc15] font-bold drop-shadow-[0_2px_10px_rgba(250,204,21,0.35)]">
+                <div className="flex items-center gap-2">
+                  <span className="w-1.5 h-1.5 rotate-45 bg-[#fef08a] shadow-[0_0_8px_#fef08a]" />
+                  <span className="font-display text-xs sm:text-sm tracking-[0.38em] text-[#fef08a] font-black drop-shadow-[0_2px_12px_rgba(250,204,21,0.55)]">
+                    ARCHEPAW SANDBOX
+                  </span>
+                  <span className="w-1.5 h-1.5 rotate-45 bg-[#fef08a] shadow-[0_0_8px_#fef08a]" />
+                </div>
+
+                <span className="mt-0.5 font-display text-[11px] sm:text-xs tracking-[0.46em] text-[#fde047] font-extrabold drop-shadow-[0_2px_10px_rgba(250,204,21,0.45)]">
                   PRO 2
                 </span>
-                <div className="my-2 flex items-center gap-2.5">
-                  <span className="h-[1px] w-10 sm:w-14 bg-gradient-to-r from-transparent to-[#facc15]/80" />
-                  <span className="w-2 h-2 rotate-45 bg-[#facc15]" />
-                  <span className="h-[1px] w-10 sm:w-14 bg-gradient-to-l from-transparent to-[#facc15]/80" />
+
+                {/* Ornamental Splitter Bar */}
+                <div className="my-2.5 flex items-center gap-3">
+                  <span className="h-[1px] w-12 sm:w-20 bg-gradient-to-r from-transparent via-[#fde047]/60 to-[#facc15]" />
+                  <div className="flex items-center gap-1">
+                    <span className="w-1 h-1 rotate-45 bg-[#fde047]/70" />
+                    <span className="w-2.5 h-2.5 rotate-45 bg-gradient-to-br from-[#fef08a] to-[#d97706] shadow-[0_0_10px_rgba(250,204,21,0.85)] ring-1 ring-[#fde047]" />
+                    <span className="w-1 h-1 rotate-45 bg-[#fde047]/70" />
+                  </div>
+                  <span className="h-[1px] w-12 sm:w-20 bg-gradient-to-l from-transparent via-[#fde047]/60 to-[#facc15]" />
                 </div>
-                <h1 className="font-hero-title text-[2.65rem] sm:text-[3.5rem] font-black tracking-[0.04em] text-white leading-none whitespace-nowrap">
+
+                {/* Main Hero Game Title with Metallic Fantasy Depth */}
+                <h1 className="font-hero-title text-[2.85rem] sm:text-[3.85rem] font-black tracking-[0.05em] leading-none whitespace-nowrap bg-gradient-to-b from-[#ffffff] via-[#fef08a] to-[#f59e0b] bg-clip-text text-transparent drop-shadow-[0_8px_28px_rgba(0,0,0,0.92)] select-none">
                   아키포우 2
                 </h1>
+
+                <div className="mt-1.5 flex items-center gap-2 opacity-85">
+                  <span className="h-[1px] w-6 bg-gradient-to-r from-transparent to-[#38bdf8]/60" />
+                  <span className="text-[10px] sm:text-[11px] tracking-[0.24em] font-medium text-[#bae6fd] drop-shadow-[0_1px_4px_rgba(0,0,0,0.8)]">
+                    NEXT GENERATION RPG
+                  </span>
+                  <span className="h-[1px] w-6 bg-gradient-to-l from-transparent to-[#38bdf8]/60" />
+                </div>
               </div>
             </div>
 
-            {/* Vertical Centered Button Stack: 플레이 -> 멀티플레이 -> 설정 */}
-            <div className="pointer-events-auto flex flex-col items-stretch w-full max-w-[248px] sm:max-w-[272px] gap-2.5">
+            {/* Vertical Centered Button Stack: High Craft Stylized Buttons */}
+            <div className="pointer-events-auto flex flex-col items-stretch w-full max-w-[256px] sm:max-w-[280px] gap-2.5">
               <button
                 type="button"
                 onClick={() => {
                   setConfirmDeleteId(null);
                   setStep('worlds');
                 }}
-                className="min-h-[48px] px-6 py-3 rounded-xl bg-[#e6b43c] hover:bg-[#f2c652] active:scale-[0.98] text-[#17120a] font-extrabold text-base tracking-wide transition-all cursor-pointer shadow-[0_8px_24px_rgba(0,0,0,0.45)] flex items-center justify-center gap-2 whitespace-nowrap"
+                className="min-h-[50px] px-6 py-3 rounded-xl title-play-button font-black text-base tracking-wider cursor-pointer flex items-center justify-center gap-2.5 whitespace-nowrap group"
               >
-                <Play className="w-4 h-4 fill-current" />
+                <Play className="w-4 h-4 fill-current transition-transform group-hover:scale-110" />
                 <span>플레이</span>
               </button>
 
               <button
                 type="button"
                 onClick={onOpenMultiplayer}
-                className="min-h-[45px] px-6 py-2.5 rounded-xl bg-[#111924]/92 hover:bg-[#1a2636]/96 active:scale-[0.98] border border-white/18 hover:border-[#38f2c8]/60 text-[#f3efe6] font-bold text-sm tracking-wide transition-all cursor-pointer shadow-lg flex items-center justify-center gap-2 whitespace-nowrap"
+                className="min-h-[46px] px-6 py-2.5 rounded-xl title-glass-button text-[#f8fafc] font-bold text-sm tracking-wide cursor-pointer flex items-center justify-center gap-2.5 whitespace-nowrap group"
               >
-                <Globe className="w-4 h-4 text-[#38f2c8]" />
+                <Globe className="w-4 h-4 text-[#38bdf8] transition-transform group-hover:rotate-12" />
                 <span>멀티플레이</span>
               </button>
 
               <button
                 type="button"
                 onClick={onOpenSettings}
-                className="min-h-[45px] px-6 py-2.5 rounded-xl bg-[#111924]/88 hover:bg-[#1a2636]/95 active:scale-[0.98] border border-white/16 hover:border-[#facc15]/55 text-[#e2e8f0] font-bold text-sm tracking-wide transition-all cursor-pointer shadow-lg flex items-center justify-center gap-2 whitespace-nowrap"
+                className="min-h-[46px] px-6 py-2.5 rounded-xl title-glass-button text-[#e2e8f0] font-bold text-sm tracking-wide cursor-pointer flex items-center justify-center gap-2.5 whitespace-nowrap group"
               >
-                <Settings className="w-4 h-4 text-[#facc15]" />
+                <Settings className="w-4 h-4 text-[#facc15] transition-transform group-hover:rotate-45" />
                 <span>설정</span>
               </button>
             </div>

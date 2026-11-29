@@ -1072,7 +1072,7 @@ export const GameHud: React.FC<GameHudProps> = ({
       )}
       {/* TOP-LEFT: Action RPG Hero Status Plate */}
       <div
-        className="absolute flex items-center gap-2 sm:gap-3 px-2.5 py-1.5 sm:px-3.5 sm:py-2.5 rounded-xl rpg-hud-panel rpg-hud-gold-rim pointer-events-auto max-w-[48vw] sm:max-w-none"
+        className="absolute flex items-center gap-2 sm:gap-3 px-2.5 py-1.5 sm:px-3.5 sm:py-2.5 rounded-xl rpg-hud-panel rpg-hud-gold-rim pointer-events-auto max-w-[48vw] sm:max-w-none gpu-layer"
         style={{
           top: 'max(8px, env(safe-area-inset-top, 0px))',
           left: 'max(8px, env(safe-area-inset-left, 0px))',
@@ -1150,7 +1150,7 @@ export const GameHud: React.FC<GameHudProps> = ({
           {/* HP Bar */}
           <div className="mt-1 sm:mt-1.5 flex items-center gap-1.5">
             <Heart className="w-2.5 h-2.5 sm:w-3 sm:h-3 text-[#f87171] shrink-0" />
-            <div className="flex-1 h-1.5 rounded-full bg-[#242c37] overflow-hidden min-w-[54px]">
+            <div className="flex-1 h-1.5 rounded-full bg-[#242c37] overflow-hidden min-w-[54px] shadow-inner">
               <div
                 className="h-full rounded-full transition-transform duration-100 origin-left"
                 style={{
@@ -1283,7 +1283,7 @@ export const GameHud: React.FC<GameHudProps> = ({
         const bossWeak = ELEMENT_META[hud.activeBoss.weakness] || ELEMENT_META.fire;
         return (
           <div
-            className="absolute top-4 left-1/2 -translate-x-1/2 w-[min(490px,60vw)] px-4 py-2.5 rounded-xl rpg-hud-panel shadow-2xl"
+            className="absolute top-4 left-1/2 -translate-x-1/2 w-[min(490px,60vw)] px-4 py-2.5 rounded-xl rpg-hud-panel shadow-2xl gpu-layer"
             style={{
               borderColor: hud.activeBoss.enraged
                 ? '#ef4444cc'
