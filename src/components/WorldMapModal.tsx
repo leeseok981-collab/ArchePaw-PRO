@@ -3,6 +3,8 @@ import {
   AlertTriangle,
   Compass,
   Crosshair,
+  Eye,
+  EyeOff,
   Layers,
   LocateFixed,
   Map as MapIcon,
@@ -37,6 +39,7 @@ interface WorldMapModalProps {
   hud: HudSnapshot;
   onClose: () => void;
   onPlaceMapPing: (kind: MapPingKind, x?: number, z?: number) => void;
+  onSpectatePlayer?: (playerId: string | null) => void;
 }
 
 interface MapLayerState {
@@ -67,10 +70,12 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
   hud,
   onClose,
   onPlaceMapPing,
+  onSpectatePlayer,
 }) => {
   const [zoom, setZoom] = useState(1.25);
   const [pan, setPan] = useState<{ x: number; z: number }>({ x: 0, z: 0 });
   const [pingMode, setPingMode] = useState<MapPingKind | null>(null);
+  const [spectateMenuOpen, setSpectateMenuOpen] = useState(false);
   const [hoverWorld, setHoverWorld] = useState<{ x: number; z: number } | null>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [layers, setLayers] = useState<MapLayerState>({
@@ -426,7 +431,95 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
             </div>
           </div>
 
-          <div className="flex items-center gap-1.5 shrink-0">
+          <div className="flex items-center gap-1.5 shrink-0 relative">
+            {/* 관전하기 드롭다운 버튼 */}
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => setSpectateMenuOpen((v) => !v)}
+                className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-[11px] font-bold cursor-pointer transition-colors whitespace-nowrap ${
+                  hud.spectatingPlayerId
+                    ? 'bg-[#3b82f6] border-[#93c5fd] text-white shadow-[0_0_12px_rgba(59,130,246,0.5)]'
+                    : 'bg-[#182a3d] hover:bg-[#20364f] border-[#38bdf8]/40 text-[#7dd3fc]'
+                }`}
+                title="다른 플레이어 화면 실시간 관전"
+              >
+                {hud.spectatingPlayerId ? <Eye className="w-3.5 h-3.5 animate-pulse" /> : <Eye className="w-3.5 h-3.5" />}
+                <span>
+                  {hud.spectatingPlayerId
+                    ? `관전 중: ${hud.spectatingPlayerName || '플레이어'}`
+                    : '플레이어 관전'}
+                </span>
+              </button>
+
+              {spectateMenuOpen && (
+                <div className="absolute right-0 top-full mt-1.5 w-60 rounded-xl bg-[#0c131d]/98 border border-[#38bdf8]/40 shadow-2xl p-2 z-50 flex flex-col gap-1 backdrop-blur-md">
+                  <div className="flex items-center justify-between pb-1.5 mb-1 border-b border-white/10 px-1">
+                    <span className="text-[11px] font-bold text-[#e2e8f0]">관전할 플레이어 선택</span>
+                    <button
+                      type="button"
+                      onClick={() => setSpectateMenuOpen(false)}
+                      className="text-[#94a3b8] hover:text-white p-0.5"
+                    >
+                      <X className="w-3 h-3" />
+                    </button>
+                  </div>
+
+                  {hud.spectatingPlayerId && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onSpectatePlayer?.(null);
+                        setSpectateMenuOpen(false);
+                      }}
+                      className="flex items-center gap-2 w-full px-2.5 py-1.5 rounded-lg bg-[#ef4444]/20 hover:bg-[#ef4444]/30 border border-[#f87171]/40 text-[11px] font-bold text-[#fca5a5] cursor-pointer"
+                    >
+                      <EyeOff className="w-3.5 h-3.5" />
+                      <span>내 시점으로 복귀</span>
+                    </button>
+                  )}
+
+                  {hud.multiplayer.remotePlayers.length === 0 ? (
+                    <p className="text-[11px] text-[#94a3b8] text-center py-2">
+                      현재 접속 중인 다른 플레이어가 없습니다
+                    </p>
+                  ) : (
+                    hud.multiplayer.remotePlayers.map((rp) => {
+                      const isSpectatingThis = hud.spectatingPlayerId === rp.id;
+                      const spec = getClassSpec(rp.playerClass || 'warrior');
+                      return (
+                        <button
+                          key={rp.id}
+                          type="button"
+                          onClick={() => {
+                            onSpectatePlayer?.(rp.id);
+                            setSpectateMenuOpen(false);
+                            onClose();
+                          }}
+                          className={`flex items-center justify-between px-2.5 py-1.5 rounded-lg border text-[11px] cursor-pointer transition-colors ${
+                            isSpectatingThis
+                              ? 'bg-[#1d4ed8] border-[#93c5fd] text-white'
+                              : 'bg-[#131d2b] hover:bg-[#1e2d42] border-white/10 text-[#e2e8f0]'
+                          }`}
+                        >
+                          <div className="flex items-center gap-2 min-w-0">
+                            <span
+                              className="w-2.5 h-2.5 rounded-full shrink-0"
+                              style={{ backgroundColor: spec.accentHex }}
+                            />
+                            <span className="font-semibold truncate">{rp.name}</span>
+                          </div>
+                          <span className="text-[10px] text-[#94a3b8] shrink-0 font-mono-num ml-2">
+                            {spec.name}
+                          </span>
+                        </button>
+                      );
+                    })
+                  )}
+                </div>
+              )}
+            </div>
+
             <button
               type="button"
               onClick={() => setPan({ x: hud.playerX, z: hud.playerZ })}

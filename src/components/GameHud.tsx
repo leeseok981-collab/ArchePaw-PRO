@@ -207,6 +207,8 @@ interface GameHudProps {
   onToggleCameraLock?: () => void;
   worldMapOpen?: boolean;
   onToggleWorldMap?: () => void;
+  onToggleMount?: () => void;
+  onStopSpectating?: () => void;
   onPlaceMapPing?: (kind: MapPingKind, x?: number, z?: number) => void;
   onPlantFarmSeed?: (tileId: string, seedId: SeedId) => void;
   onWaterFarmTile?: (tileId: string) => void;
@@ -630,6 +632,8 @@ export const GameHud: React.FC<GameHudProps> = ({
   onToggleCameraLock,
   worldMapOpen = false,
   onToggleWorldMap,
+  onToggleMount,
+  onStopSpectating,
   onPlaceMapPing,
   onPlantFarmSeed,
   onWaterFarmTile,
@@ -1010,7 +1014,15 @@ export const GameHud: React.FC<GameHudProps> = ({
     if (hotbarEditMode) {
       setEditingSlotIndex((cur) => (cur === idx ? null : idx));
       setEnvDrawerOpen(false);
+      setFoodPickerOpen(false);
     } else {
+      const item = hud.hotbarSlots[idx];
+      if (item === 'action:food') {
+        // Toggle food picker popover for selecting food to equip
+        setFoodPickerOpen((prev) => !prev);
+        setEnvDrawerOpen(false);
+        setEditingSlotIndex(null);
+      }
       onActivateHotbarSlot(idx);
     }
   };
@@ -1738,8 +1750,32 @@ export const GameHud: React.FC<GameHudProps> = ({
           </>
         )}
 
-        {/* World Map Open Button + Quick Danger / Interest Ping Buttons (Right under Minimap Filter Strip) */}
+        {/* World Map Open Button + Quick Danger / Interest Ping Buttons + Mount Toggle */}
         <div className="flex flex-wrap items-center justify-end gap-1 rpg-hud-panel px-1.5 py-1 rounded-lg">
+          {onToggleMount && (
+            <button
+              type="button"
+              onClick={onToggleMount}
+              title="탈것 탑승/해제 (이동 속도 +85%)"
+              className={`flex items-center gap-1 px-2 py-1 rounded text-[10px] sm:text-[11px] font-bold transition-colors cursor-pointer whitespace-nowrap ${
+                hud.isMounted
+                  ? 'bg-[#0284c7] border border-[#7dd3fc] text-white shadow-[0_0_12px_rgba(56,189,248,0.5)]'
+                  : 'bg-[#152a3d] hover:bg-[#1e3c57] border border-[#38bdf8]/40 text-[#bae6fd]'
+              }`}
+            >
+              <span>{hud.isMounted ? '🐎 탑승중' : '🐎 탈것'}</span>
+            </button>
+          )}
+          {hud.spectatingPlayerId && onStopSpectating && (
+            <button
+              type="button"
+              onClick={onStopSpectating}
+              title="관전 종료 후 내 캐릭터로 복귀"
+              className="flex items-center gap-1 px-2 py-1 rounded bg-[#ef4444] text-white text-[10px] sm:text-[11px] font-bold cursor-pointer whitespace-nowrap animate-pulse"
+            >
+              <span>관전 해제</span>
+            </button>
+          )}
           {onToggleWorldMap && (
             <button
               type="button"
@@ -3893,9 +3929,12 @@ export const GameHud: React.FC<GameHudProps> = ({
                     >
                       <button
                         type="button"
-                        onClick={() => onSelectFood(food.id)}
+                        onClick={() => {
+                          onSelectFood(food.id);
+                          setFoodPickerOpen(false);
+                        }}
                         className="flex items-center gap-1.5 min-w-0 text-left cursor-pointer flex-1"
-                        title={`${food.name} (${food.sourceLabel}) · 배고픔 +${food.hungerRestore}`}
+                        title={`${food.name} 손에 장착 (배고픔 +${food.hungerRestore})`}
                       >
                         <span
                           className="w-2.5 h-2.5 rounded-full shrink-0"
@@ -3912,15 +3951,19 @@ export const GameHud: React.FC<GameHudProps> = ({
                       </button>
                       <button
                         type="button"
-                        disabled={!isCreative && cnt <= 0}
-                        onClick={() => onEatFood(food.id)}
+                        onClick={() => {
+                          onSelectFood(food.id);
+                          setFoodPickerOpen(false);
+                        }}
                         className={`px-1.5 py-0.5 rounded text-[10px] font-bold shrink-0 ${
-                          isCreative || cnt > 0
-                            ? 'bg-[#fb923c] hover:bg-[#fdba74] text-[#1a1107] cursor-pointer'
-                            : 'bg-[#1f2632] text-[#64748b] cursor-not-allowed'
+                          isSelected
+                            ? 'bg-[#fde047] text-[#1a1107]'
+                            : isCreative || cnt > 0
+                              ? 'bg-[#38bdf8] hover:bg-[#7dd3fc] text-[#081822] cursor-pointer'
+                              : 'bg-[#1f2632] text-[#64748b] cursor-not-allowed'
                         }`}
                       >
-                        먹기
+                        {isSelected ? '들고있음' : '장착'}
                       </button>
                     </div>
                   );

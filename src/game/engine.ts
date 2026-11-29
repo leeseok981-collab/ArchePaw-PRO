@@ -357,6 +357,32 @@ interface ActiveSummonEntity {
   skillAnimTimer: number;
 }
 
+interface PlayerMountRig {
+  type: 'frost_wolf' | 'white_tiger';
+  group: THREE.Group;
+  bodyGroup: THREE.Group;
+  legs: THREE.Group[];
+  tail?: THREE.Object3D;
+  hopPhase: number;
+}
+
+interface GuardianPetEntity {
+  group: THREE.Group;
+  bodyGroup: THREE.Group;
+  legs: THREE.Group[];
+  tail?: THREE.Object3D;
+  hopPhase: number;
+  x: number;
+  y: number;
+  z: number;
+  yaw: number;
+  hp: number;
+  maxHp: number;
+  attackCd: number;
+  targetMonster: WorldMonster | null;
+  targetMonsterId: string | null;
+}
+
 export class GameEngine {
   private container: HTMLElement;
   private callbacks: EngineCallbacks;
@@ -465,6 +491,15 @@ export class GameEngine {
   private pendingNeighborsRefresh = false;
   private pendingHudEmit = false;
   private remotePlayers = new Map<string, RemotePlayerEntity>();
+  // 관전 시스템 (Spectate)
+  private spectatingPlayerId: string | null = null;
+  // 탑승 동물 탈것 시스템 (Mount)
+  private isMounted = false;
+  private mountType: 'frost_wolf' | 'white_tiger' = 'frost_wolf';
+  private mountRig: PlayerMountRig | null = null;
+  // 주거지 가옥 수호 펫 시스템 (House Guardian Pet)
+  private guardianPet: GuardianPetEntity | null = null;
+  private guardianPetSpawnTimer = 0;
   private mapPings: MapPing[] = [];
   private pingBeaconsGroup: THREE.Group | null = null;
   private pingBeacons = new Map<
@@ -1702,6 +1737,451 @@ export class GameEngine {
     );
     this.emitHudSnapshot();
     return enabled;
+  }
+
+  // ---------------- SPECTATE SYSTEM (관전 시스템) ----------------
+
+  public spectatePlayer(playerId: string | null): void {
+    if (this.phase !== 'playing') return;
+    if (!playerId) {
+      if (this.spectatingPlayerId) {
+        this.spectatingPlayerId = null;
+        this.showBanner(tx('내 캐릭터 시점으로 복귀했습니다', 'Returned to own character view', '自キャラクター視点に復帰しました'));
+        this.emitHudSnapshot();
+      }
+      return;
+    }
+    const target = this.remotePlayers.get(playerId);
+    if (!target) {
+      this.showBanner(tx('관전할 플레이어를 찾을 수 없습니다', 'Cannot find player to spectate', '観戦するプレイヤーが見つかりません'));
+      return;
+    }
+    this.spectatingPlayerId = playerId;
+    this.showBanner(tx(`[관전 모드] ${target.name} 님을 관전 중입니다`, `[Spectate] Spectating ${target.name}`, `[観戦モード] ${target.name}を観戦中`));
+    this.emitHudSnapshot();
+  }
+
+  public stopSpectating(): void {
+    this.spectatePlayer(null);
+  }
+
+  // ---------------- MOUNT SYSTEM (탑승 동물 탈것 시스템) ----------------
+
+  public toggleMount(preferredType?: 'frost_wolf' | 'white_tiger'): boolean {
+    if (this.phase !== 'playing') return false;
+    this.sound.unlock();
+    if (this.isMounted) {
+      this.dismount();
+      return false;
+    } else {
+      return this.mount(preferredType ?? this.mountType);
+    }
+  }
+
+  public mount(type: 'frost_wolf' | 'white_tiger' = 'frost_wolf'): boolean {
+    if (this.phase !== 'playing') return false;
+    this.isMounted = true;
+    this.mountType = type;
+    this.buildMountRig(type);
+    this.particles.spawnBurst(this.playerX, this.playerY + 0.6, this.playerZ, type === 'frost_wolf' ? 0x67e8f9 : 0xfef08a, 18, 4.2);
+    this.sound.playSkillDash();
+    const mountLabel = type === 'frost_wolf'
+      ? tx('설원 늑대', 'Frost Wolf', 'フロストウルフ')
+      : tx('백호', 'White Tiger', '白虎');
+    this.showBanner(tx(`[탈것] ${mountLabel}에 탑승했습니다! (이동 속도 +85%)`, `[Mount] Mounted ${mountLabel}! (+85% Move Speed)`, `[騎乗] ${mountLabel}に乗りました！（移動速度+85%）`));
+    this.emitHudSnapshot();
+    return true;
+  }
+
+  public dismount(): void {
+    if (!this.isMounted) return;
+    this.isMounted = false;
+    if (this.mountRig) {
+      this.scene.remove(this.mountRig.group);
+      this.disposeObject3D(this.mountRig.group);
+      this.mountRig = null;
+    }
+    if (this.catRig) {
+      this.catRig.root.position.y = this.playerY;
+    }
+    this.particles.spawnBurst(this.playerX, this.playerY + 0.4, this.playerZ, 0xffffff, 12, 3.2);
+    this.showBanner(tx('탈것에서 내렸습니다', 'Dismounted', '降りました'));
+    this.emitHudSnapshot();
+  }
+
+  private buildMountRig(type: 'frost_wolf' | 'white_tiger'): void {
+    if (this.mountRig) {
+      this.scene.remove(this.mountRig.group);
+      this.disposeObject3D(this.mountRig.group);
+      this.mountRig = null;
+    }
+    const group = new THREE.Group();
+    const bodyGroup = new THREE.Group();
+    group.add(bodyGroup);
+
+    const isWolf = type === 'frost_wolf';
+    const mainColor = isWolf ? 0xd0e8ff : 0xf5f5f7;
+    const accentColor = isWolf ? 0x38bdf8 : 0x1e293b;
+
+    const bodyMat = new THREE.MeshStandardMaterial({
+      color: mainColor,
+      roughness: 0.6,
+      metalness: 0.1,
+    });
+    const darkMat = new THREE.MeshStandardMaterial({
+      color: accentColor,
+      roughness: 0.7,
+      metalness: 0.05,
+    });
+    const saddleMat = new THREE.MeshStandardMaterial({
+      color: 0x854d0e,
+      roughness: 0.5,
+      metalness: 0.2,
+    });
+    const goldMat = new THREE.MeshStandardMaterial({
+      color: 0xf59e0b,
+      roughness: 0.3,
+      metalness: 0.8,
+    });
+
+    // 1. Torso
+    const torsoGeo = new THREE.BoxGeometry(0.72, 0.65, 1.4);
+    const torso = new THREE.Mesh(torsoGeo, bodyMat);
+    torso.position.set(0, 0.7, 0);
+    bodyGroup.add(torso);
+
+    // Saddle on back
+    const saddleGeo = new THREE.BoxGeometry(0.76, 0.12, 0.65);
+    const saddle = new THREE.Mesh(saddleGeo, saddleMat);
+    saddle.position.set(0, 1.04, -0.05);
+    bodyGroup.add(saddle);
+
+    const saddleRimGeo = new THREE.BoxGeometry(0.78, 0.06, 0.68);
+    const saddleRim = new THREE.Mesh(saddleRimGeo, goldMat);
+    saddleRim.position.set(0, 1.02, -0.05);
+    bodyGroup.add(saddleRim);
+
+    // 2. Neck & Head
+    const headPivot = new THREE.Group();
+    headPivot.position.set(0, 0.85, 0.7);
+    bodyGroup.add(headPivot);
+
+    const headGeo = new THREE.BoxGeometry(0.48, 0.44, 0.58);
+    const head = new THREE.Mesh(headGeo, bodyMat);
+    head.position.set(0, 0.2, 0.25);
+    headPivot.add(head);
+
+    // Snout
+    const snoutGeo = new THREE.BoxGeometry(0.32, 0.24, 0.38);
+    const snout = new THREE.Mesh(snoutGeo, bodyMat);
+    snout.position.set(0, 0.12, 0.6);
+    headPivot.add(snout);
+
+    // Nose
+    const noseGeo = new THREE.BoxGeometry(0.12, 0.08, 0.1);
+    const nose = new THREE.Mesh(noseGeo, darkMat);
+    nose.position.set(0, 0.22, 0.78);
+    headPivot.add(nose);
+
+    // Ears
+    const earGeo = new THREE.ConeGeometry(0.12, 0.28, 4);
+    earGeo.rotateY(Math.PI / 4);
+    const leftEar = new THREE.Mesh(earGeo, darkMat);
+    leftEar.position.set(-0.2, 0.5, 0.18);
+    headPivot.add(leftEar);
+    const rightEar = new THREE.Mesh(earGeo, darkMat);
+    rightEar.position.set(0.2, 0.5, 0.18);
+    headPivot.add(rightEar);
+
+    // Mane / Fur crest
+    const crestGeo = new THREE.ConeGeometry(0.08, 0.25, 4);
+    for (let k = 0; k < 3; k++) {
+      const crest = new THREE.Mesh(crestGeo, darkMat);
+      crest.rotation.x = -0.4;
+      crest.position.set(0, 0.98 - k * 0.08, 0.35 - k * 0.25);
+      bodyGroup.add(crest);
+    }
+
+    // 3. 4 Legs with articulated pivots
+    const legs: THREE.Group[] = [];
+    const legGeo = new THREE.BoxGeometry(0.2, 0.65, 0.22);
+    const legOffsets = [
+      { x: -0.32, z: 0.45 },
+      { x: 0.32, z: 0.45 },
+      { x: -0.32, z: -0.45 },
+      { x: 0.32, z: -0.45 },
+    ];
+    for (let i = 0; i < 4; i++) {
+      const legPivot = new THREE.Group();
+      legPivot.position.set(legOffsets[i].x, 0.58, legOffsets[i].z);
+      const legMesh = new THREE.Mesh(legGeo, bodyMat);
+      legMesh.position.set(0, -0.28, 0);
+      legPivot.add(legMesh);
+      // Paws
+      const pawGeo = new THREE.BoxGeometry(0.22, 0.12, 0.26);
+      const paw = new THREE.Mesh(pawGeo, darkMat);
+      paw.position.set(0, -0.58, 0.02);
+      legPivot.add(paw);
+
+      bodyGroup.add(legPivot);
+      legs.push(legPivot);
+    }
+
+    // 4. Tail
+    const tailPivot = new THREE.Group();
+    tailPivot.position.set(0, 0.8, -0.7);
+    const tailGeo = new THREE.CylinderGeometry(0.08, 0.14, 0.72, 6);
+    tailGeo.rotateX(-0.5);
+    const tail = new THREE.Mesh(tailGeo, darkMat);
+    tail.position.set(0, -0.18, -0.25);
+    tailPivot.add(tail);
+    bodyGroup.add(tailPivot);
+
+    group.position.set(this.playerX, this.playerY, this.playerZ);
+    group.rotation.y = this.playerYaw;
+    this.scene.add(group);
+
+    this.mountRig = {
+      type,
+      group,
+      bodyGroup,
+      legs,
+      tail: tailPivot,
+      hopPhase: 0,
+    };
+  }
+
+  // ---------------- GUARDIAN PET SYSTEM (가옥 수호 펫 시스템) ----------------
+
+  private updateGuardianPet(dt: number): void {
+    if (this.placedHouses.length === 0) {
+      if (this.guardianPet) {
+        this.scene.remove(this.guardianPet.group);
+        this.disposeObject3D(this.guardianPet.group);
+        this.guardianPet = null;
+      }
+      return;
+    }
+
+    // Find center of player's houses
+    let sumX = 0;
+    let sumZ = 0;
+    let validCount = 0;
+    for (const h of this.placedHouses) {
+      if (h.group.visible) {
+        sumX += h.x;
+        sumZ += h.z;
+        validCount++;
+      }
+    }
+    if (validCount === 0) return;
+    const homeX = sumX / validCount;
+    const homeZ = sumZ / validCount;
+    const homeY = getTerrainHeight(homeX, homeZ);
+
+    if (!this.guardianPet) {
+      this.guardianPetSpawnTimer += dt;
+      if (this.guardianPetSpawnTimer >= 1.5) {
+        this.guardianPetSpawnTimer = 0;
+        this.spawnGuardianPet(homeX, homeY, homeZ);
+      }
+      return;
+    }
+
+    const pet = this.guardianPet;
+    pet.attackCd = Math.max(0, pet.attackCd - dt);
+
+    // Target detection: prioritize monsters within 22m of the house
+    let nearestEnemy: WorldMonster | null = null;
+    let nearestDist = Infinity;
+    for (const m of this.monsters) {
+      if (m.isDead || !m.group.visible) continue;
+      const dHouse = Math.hypot(m.x - homeX, m.z - homeZ);
+      if (dHouse <= 24.0) {
+        const dPet = Math.hypot(m.x - pet.x, m.z - pet.z);
+        if (dPet < nearestDist) {
+          nearestDist = dPet;
+          nearestEnemy = m;
+        }
+      }
+    }
+
+    pet.targetMonster = nearestEnemy;
+    pet.targetMonsterId = nearestEnemy ? nearestEnemy.id : null;
+
+    let targetX = homeX;
+    let targetZ = homeZ;
+    const isChasing = Boolean(nearestEnemy);
+
+    if (nearestEnemy) {
+      targetX = nearestEnemy.x;
+      targetZ = nearestEnemy.z;
+    } else {
+      // Gentle patrol around home
+      const patrolAng = this.elapsedTime * 0.45;
+      targetX = homeX + Math.cos(patrolAng) * 4.5;
+      targetZ = homeZ + Math.sin(patrolAng) * 4.5;
+    }
+
+    const dx = targetX - pet.x;
+    const dz = targetZ - pet.z;
+    const distToTarget = Math.hypot(dx, dz);
+    const stopDist = isChasing ? 1.6 : 0.4;
+
+    if (distToTarget > stopDist) {
+      const speed = isChasing ? 8.2 : 3.4;
+      const moveStep = Math.min(distToTarget, speed * dt);
+      const moveDirX = dx / distToTarget;
+      const moveDirZ = dz / distToTarget;
+      pet.x += moveDirX * moveStep;
+      pet.z += moveDirZ * moveStep;
+      const desiredYaw = Math.atan2(moveDirX, moveDirZ);
+      let yDiff = desiredYaw - pet.yaw;
+      while (yDiff > Math.PI) yDiff -= Math.PI * 2;
+      while (yDiff < -Math.PI) yDiff += Math.PI * 2;
+      pet.yaw += yDiff * Math.min(1, 14 * dt);
+
+      pet.hopPhase += dt * (isChasing ? 14 : 7);
+      const stride = Math.sin(pet.hopPhase) * 0.48;
+      if (pet.legs.length >= 4) {
+        pet.legs[0].rotation.x = stride;
+        pet.legs[1].rotation.x = -stride;
+        pet.legs[2].rotation.x = -stride;
+        pet.legs[3].rotation.x = stride;
+      }
+      pet.bodyGroup.position.y = Math.abs(Math.sin(pet.hopPhase)) * 0.12;
+    } else {
+      if (pet.legs.length >= 4) {
+        pet.legs[0].rotation.x *= 0.8;
+        pet.legs[1].rotation.x *= 0.8;
+        pet.legs[2].rotation.x *= 0.8;
+        pet.legs[3].rotation.x *= 0.8;
+      }
+      pet.bodyGroup.position.y = 0;
+    }
+
+    pet.y = getTerrainHeight(pet.x, pet.z);
+    pet.group.position.set(pet.x, pet.y, pet.z);
+    pet.group.rotation.y = pet.yaw;
+
+    // Attack near target
+    if (nearestEnemy && distToTarget <= 2.4 && pet.attackCd <= 0) {
+      pet.attackCd = 0.95;
+      const dmg = 24 + Math.round(this.worldTier * 8);
+      this.damageMonster(nearestEnemy, dmg, 4.8, tx('수호 펫 공격', 'Guardian Pet Strike', '守護ペット攻撃'));
+      this.particles.spawnBurst(nearestEnemy.x, nearestEnemy.y + 0.8, nearestEnemy.z, 0x38bdf8, 12, 3.8);
+      this.sound.playSkillSlam();
+      this.spawnFeedback(`펫 공격! -${dmg}`, '#7dd3fc', nearestEnemy.x, nearestEnemy.y + 2.0, nearestEnemy.z);
+    }
+  }
+
+  private spawnGuardianPet(x: number, y: number, z: number): void {
+    const group = new THREE.Group();
+    const bodyGroup = new THREE.Group();
+    group.add(bodyGroup);
+
+    // Cute Guardian Lynx / Arctic Cat Pet model
+    const furMat = new THREE.MeshStandardMaterial({
+      color: 0x93c5fd,
+      roughness: 0.5,
+      metalness: 0.1,
+    });
+    const bellyMat = new THREE.MeshStandardMaterial({
+      color: 0xf0f9ff,
+      roughness: 0.6,
+    });
+    const darkMat = new THREE.MeshStandardMaterial({
+      color: 0x1e3a8a,
+      roughness: 0.7,
+    });
+    const glowMat = new THREE.MeshBasicMaterial({
+      color: 0x67e8f9,
+    });
+
+    // Body
+    const bodyGeo = new THREE.BoxGeometry(0.42, 0.38, 0.72);
+    const body = new THREE.Mesh(bodyGeo, furMat);
+    body.position.set(0, 0.42, 0);
+    bodyGroup.add(body);
+
+    const bellyGeo = new THREE.BoxGeometry(0.38, 0.16, 0.64);
+    const belly = new THREE.Mesh(bellyGeo, bellyMat);
+    belly.position.set(0, 0.32, 0);
+    bodyGroup.add(belly);
+
+    // Head
+    const headGeo = new THREE.BoxGeometry(0.36, 0.32, 0.36);
+    const head = new THREE.Mesh(headGeo, furMat);
+    head.position.set(0, 0.58, 0.42);
+    bodyGroup.add(head);
+
+    // Ears
+    const earGeo = new THREE.ConeGeometry(0.09, 0.22, 4);
+    earGeo.rotateY(Math.PI / 4);
+    const lEar = new THREE.Mesh(earGeo, darkMat);
+    lEar.position.set(-0.14, 0.8, 0.38);
+    bodyGroup.add(lEar);
+    const rEar = new THREE.Mesh(earGeo, darkMat);
+    rEar.position.set(0.14, 0.8, 0.38);
+    bodyGroup.add(rEar);
+
+    // Glowing Rune Core (Float above back)
+    const runeGeo = new THREE.OctahedronGeometry(0.12, 0);
+    const rune = new THREE.Mesh(runeGeo, glowMat);
+    rune.position.set(0, 0.82, -0.05);
+    bodyGroup.add(rune);
+
+    // 4 Little Legs
+    const legs: THREE.Group[] = [];
+    const legGeo = new THREE.BoxGeometry(0.14, 0.34, 0.14);
+    const legCoords = [
+      { x: -0.16, z: 0.22 },
+      { x: 0.16, z: 0.22 },
+      { x: -0.16, z: -0.22 },
+      { x: 0.16, z: -0.22 },
+    ];
+    for (let i = 0; i < 4; i++) {
+      const legPivot = new THREE.Group();
+      legPivot.position.set(legCoords[i].x, 0.34, legCoords[i].z);
+      const leg = new THREE.Mesh(legGeo, furMat);
+      leg.position.set(0, -0.15, 0);
+      legPivot.add(leg);
+      bodyGroup.add(legPivot);
+      legs.push(legPivot);
+    }
+
+    // Tail
+    const tailPivot = new THREE.Group();
+    tailPivot.position.set(0, 0.45, -0.36);
+    const tailGeo = new THREE.CylinderGeometry(0.05, 0.08, 0.44, 6);
+    tailGeo.rotateX(-0.6);
+    const tail = new THREE.Mesh(tailGeo, darkMat);
+    tail.position.set(0, 0.08, -0.14);
+    tailPivot.add(tail);
+    bodyGroup.add(tailPivot);
+
+    group.position.set(x, y, z);
+    this.scene.add(group);
+
+    this.guardianPet = {
+      group,
+      bodyGroup,
+      legs,
+      tail: tailPivot,
+      hopPhase: 0,
+      x,
+      y,
+      z,
+      yaw: 0,
+      hp: 120,
+      maxHp: 120,
+      attackCd: 0,
+      targetMonster: null,
+      targetMonsterId: null,
+    };
+
+    this.particles.spawnBurst(x, y + 0.6, z, 0x67e8f9, 20, 3.5);
+    this.showBanner(tx('가옥 수호 펫이 소환되었습니다! 집 근처 몬스터를 자동 요격합니다', 'House Guardian Pet summoned! Guards against nearby monsters', '家屋守護ペットが召喚されました！周辺のモンスターを迎撃します'));
   }
 
   public claimQuestReward(id: QuestId): boolean {
@@ -3011,7 +3491,12 @@ export class GameEngine {
     } else if (item === 'action:potion') {
       this.usePotion();
     } else if (item === 'action:food') {
-      this.eatFood();
+      // Toggle holding food in hand, or eat if already holding
+      if (!this.heldFoodMode) {
+        this.selectFood(this.selectedFood);
+      } else {
+        this.eatFood();
+      }
     } else if (item === 'action:forge') {
       if (this.isNearPlacedWorkbench()) {
         this.callbacks.onOpenWorkshop('forge');
@@ -7819,6 +8304,12 @@ export class GameEngine {
       return;
     }
 
+    // If holding food in hand, clicking on screen eats the food with eating animation!
+    if (this.heldFoodMode && this.housingMode === 'off') {
+      this.eatFood(this.selectedFood);
+      return;
+    }
+
     // In Housing edit mode: clicking any placed structure selects it for move/rotate/style/demolish!
     if (this.housingMode === 'edit') {
       const houseMeshes: THREE.Object3D[] = [];
@@ -11518,6 +12009,9 @@ export class GameEngine {
     });
     this.updateWorldEntities(dt);
     this.updateFarmPlots(dt);
+    if (this.phase === 'playing') {
+      this.updateGuardianPet(dt);
+    }
     if (this.phase !== 'title' || this.frameCounter % 4 === 0) {
       this.updateMonsters(dt);
     }
@@ -11781,30 +12275,65 @@ export class GameEngine {
         this.stamina = Math.min(this.maxStamina, this.stamina + staminaRegen * dt);
       }
 
-      // Hunger survival loop: gradual drain while exploring, bonus heal when full, gentle warning when empty
+      // Hunger survival loop: slower drain rate (덜 달게), rapid lethal starvation damage when 0
       const hungerDrainRate = isSprinting
-        ? 0.52
+        ? 0.22
         : this.isSwimming
-          ? 0.44
+          ? 0.18
           : hasMoveInput
-            ? 0.24
-            : 0.09;
+            ? 0.095
+            : 0.035;
       this.hunger = Math.max(0, this.hunger - hungerDrainRate * dt);
       if (this.hunger >= 75 && this.hp < this.maxHp && this.playerHurtCooldown <= 0) {
-        this.hp = Math.min(this.maxHp, this.hp + 1.8 * dt);
+        this.hp = Math.min(this.maxHp, this.hp + 1.2 * dt);
       }
       if (this.hunger <= 0.01) {
         this.starvationTickTimer += dt;
-        if (this.starvationTickTimer >= 4.2) {
+        if (this.starvationTickTimer >= 1.5) {
           this.starvationTickTimer = 0;
-          if (this.hp > 10) {
-            this.hp = Math.max(10, this.hp - 2);
-            this.spawnFeedback(
-              tx('배고픔! 음식을 섭취하세요 (6키)', 'Hungry! Eat food (Key 6)', '空腹！食べ物を食べよう（6キー）'),
-              '#fb923c',
-              this.playerX,
-              this.playerY + 2.05,
-              this.playerZ,
+          // Substantial damage on starvation: 8 HP per 1.5s down to 0 (death possible!)
+          this.hp = Math.max(0, this.hp - 8);
+          this.sound.playPlayerHurt();
+          this.particles.spawnBurst(this.playerX, this.playerY + 1.0, this.playerZ, 0xef4444, 8, 2.0);
+          this.spawnFeedback(
+            tx('기아 상태! 체력이 크게 감소합니다! 음식을 드세요!', 'Starving! Losing health rapidly! Eat food!', '飢餓状態！体力が激減しています！食べ物を食べよう！'),
+            '#ef4444',
+            this.playerX,
+            this.playerY + 2.05,
+            this.playerZ,
+          );
+          if (this.hp <= 0) {
+            this.playerStats.deathsCount += 1;
+            if (this.trialTowerActiveFloor !== null) {
+              this.exitTrialTower(true);
+            }
+            if (this.inWaterfallCavern) {
+              this.exitWaterfallCavern(true);
+            }
+            if (this.inVolcanoCavern) {
+              this.exitVolcanoCavern(true);
+            }
+            this.hp = this.maxHp;
+            this.hunger = 45;
+            this.stamina = this.maxStamina;
+            this.playerX = 0;
+            this.playerZ = 6.2;
+            this.playerY = getTerrainHeight(0, 6.2);
+            this.velX = 0;
+            this.velY = 0;
+            this.velZ = 0;
+            for (const other of this.monsters) {
+              other.aggroTimer = 0;
+              other.telegraphTimer = 0;
+              other.telegraphLabel = null;
+              if (other.telegraphGroup) other.telegraphGroup.visible = false;
+            }
+            this.showBanner(
+              tx(
+                '굶주림으로 탈진하여 중앙 마을 모닥불로 후송되었습니다! (HP·배고픔 긴급 구호)',
+                'Collapsed from starvation! Rescued back to the Meadow Campfire!',
+                '飢餓で倒れ、中央キャンプの焚き火に搬送されました！',
+              ),
             );
           }
         }
@@ -11821,12 +12350,13 @@ export class GameEngine {
       this.isFlying = false;
       this.mobileFlyDir = 0;
     }
-    const walkSpeed = this.isFlying
+    const mountSpeedMult = this.isMounted ? 1.85 : 1.0;
+    const walkSpeed = (this.isFlying
       ? 9.4 * bootsBoost
-      : (this.isSwimming ? 4.85 : 5.8) * bootsBoost;
-    const sprintSpeed = this.isFlying
+      : (this.isSwimming ? 4.85 : 5.8) * bootsBoost) * mountSpeedMult;
+    const sprintSpeed = (this.isFlying
       ? 15.6 * bootsBoost
-      : (this.isSwimming ? 7.25 : 9.4) * bootsBoost;
+      : (this.isSwimming ? 7.25 : 9.4) * bootsBoost) * mountSpeedMult;
     const targetSpeed = hasMoveInput ? (isSprinting ? sprintSpeed : walkSpeed) : 0;
 
     const accel = this.isFlying ? 11 : this.isSwimming ? 8.5 : this.isGrounded ? 15 : 6.5;
@@ -12247,8 +12777,38 @@ export class GameEngine {
     this.updateContextualAutoEquip(dt);
 
     const spec = this.getEquippedSpec();
-    this.catRig.root.position.set(this.playerX, this.playerY, this.playerZ);
+    const riderHeightOffset = this.isMounted ? 0.72 : 0;
+    this.catRig.root.position.set(this.playerX, this.playerY + riderHeightOffset, this.playerZ);
     this.catRig.root.rotation.y = this.playerYaw;
+
+    // Update Mount Rig positioning and animation
+    if (this.isMounted && this.mountRig) {
+      this.mountRig.group.position.set(this.playerX, this.playerY, this.playerZ);
+      this.mountRig.group.rotation.y = this.playerYaw;
+      const isMoving = hasMoveInput;
+      if (isMoving) {
+        this.mountRig.hopPhase += dt * (isSprinting ? 16 : 9.5);
+        const stride = Math.sin(this.mountRig.hopPhase) * 0.52;
+        if (this.mountRig.legs.length >= 4) {
+          this.mountRig.legs[0].rotation.x = stride;
+          this.mountRig.legs[1].rotation.x = -stride;
+          this.mountRig.legs[2].rotation.x = -stride;
+          this.mountRig.legs[3].rotation.x = stride;
+        }
+        this.mountRig.bodyGroup.position.y = Math.abs(Math.sin(this.mountRig.hopPhase)) * 0.14;
+        if (this.mountRig.tail) {
+          this.mountRig.tail.rotation.y = Math.sin(this.mountRig.hopPhase * 0.5) * 0.35;
+        }
+      } else {
+        if (this.mountRig.legs.length >= 4) {
+          this.mountRig.legs[0].rotation.x *= 0.8;
+          this.mountRig.legs[1].rotation.x *= 0.8;
+          this.mountRig.legs[2].rotation.x *= 0.8;
+          this.mountRig.legs[3].rotation.x *= 0.8;
+        }
+        this.mountRig.bodyGroup.position.y = 0;
+      }
+    }
     const skillProgress =
       this.activeSkillAnim && this.skillAnimDuration > 0
         ? 1 - this.skillAnimTimer / this.skillAnimDuration
@@ -12312,6 +12872,24 @@ export class GameEngine {
     if (this.catRig) {
       this.catRig.root.visible = true;
       this.catRig.headGroup.visible = this.cameraMode !== 'first';
+    }
+
+    // 관전 모드 처리 (Spectate camera targeting remote player)
+    if (this.spectatingPlayerId) {
+      const sp = this.remotePlayers.get(this.spectatingPlayerId);
+      if (sp) {
+        const specDist = 6.4;
+        const camX = sp.x + Math.sin(sp.yaw) * -specDist;
+        const camZ = sp.z + Math.cos(sp.yaw) * -specDist;
+        const camY = Math.max(sp.y + 2.4, getTerrainHeight(camX, camZ) + 1.2);
+        _camDesired.set(camX, camY, camZ);
+        this.camera.position.lerp(_camDesired, 1 - Math.exp(-12 * dt));
+        _camLookAt.set(sp.x, sp.y + 1.35, sp.z);
+        this.camera.lookAt(_camLookAt);
+        return;
+      } else {
+        this.spectatingPlayerId = null;
+      }
     }
 
     if (this.cameraMode === 'first') {
@@ -14677,6 +15255,14 @@ export class GameEngine {
       saveSummary: this.saveSummary,
       playerStats: { ...this.playerStats },
       fps: this.currentFps,
+      spectatingPlayerId: this.spectatingPlayerId,
+      spectatingPlayerName: this.spectatingPlayerId ? this.remotePlayers.get(this.spectatingPlayerId)?.name ?? null : null,
+      isMounted: this.isMounted,
+      mountType: this.isMounted ? this.mountType : null,
+      guardianPetActive: Boolean(this.guardianPet),
+      guardianPetHp: this.guardianPet?.hp ?? 0,
+      guardianPetMaxHp: this.guardianPet?.maxHp ?? 120,
+      guardianPetTargetName: this.guardianPet?.targetMonster ? tr(this.guardianPet.targetMonster.label) : null,
     });
   }
 

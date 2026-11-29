@@ -2177,6 +2177,8 @@ function ArchePawApp() {
                 onToggleCameraLock={handleToggleCameraLock}
                 worldMapOpen={worldMapOpen}
                 onToggleWorldMap={toggleWorldMap}
+                onToggleMount={() => engineRef.current?.toggleMount()}
+                onStopSpectating={() => engineRef.current?.stopSpectating()}
                 onPlaceMapPing={handlePlaceMapPing}
                 onPlantFarmSeed={handlePlantFarmSeed}
                 onWaterFarmTile={handleWaterFarmTile}
@@ -2439,6 +2441,7 @@ function ArchePawApp() {
             hud={hud}
             onClose={() => setWorldMapOpen(false)}
             onPlaceMapPing={handlePlaceMapPing}
+            onSpectatePlayer={(pid) => engineRef.current?.spectatePlayer(pid)}
           />
         )}
 

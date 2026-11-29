@@ -214,17 +214,17 @@ interface SkyBirdFlock {
 export class WorldEnvironmentController {
   public timeOfDay = 8.45;
   public timePaused = false;
-  public weather: WeatherKind = 'clear';
+  public weather: WeatherKind = 'snow';
   public autoWeather = true;
   public nightFactor = 0;
 
   private weatherTimer = 75;
-  private weatherOrderIdx = 0;
+  private weatherOrderIdx = 2;
 
   private rainBlend = 0;
   private stormBlend = 0;
   private fogBlend = 0;
-  private snowBlend = 0;
+  private snowBlend = 1.0;
 
   private lightningTimer = 6;
   private lightningFlash = 0;
