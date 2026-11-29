@@ -190,6 +190,7 @@ interface GameHudProps {
   onJoinRoom: (roomId: string) => void;
   mobileTouchEnabled: boolean;
   minimapOpen: boolean;
+  onToggleMinimap?: () => void;
   onSaveGame: () => void;
   onOpenTrialTower: () => void;
   onStartTrialFloor: (floor: number) => void;
@@ -209,6 +210,8 @@ interface GameHudProps {
   onToggleWorldMap?: () => void;
   onToggleMount?: () => void;
   onStopSpectating?: () => void;
+  onAcceptTeleport?: () => void;
+  onDeclineTeleport?: () => void;
   onPlaceMapPing?: (kind: MapPingKind, x?: number, z?: number) => void;
   onPlantFarmSeed?: (tileId: string, seedId: SeedId) => void;
   onWaterFarmTile?: (tileId: string) => void;
@@ -615,6 +618,7 @@ export const GameHud: React.FC<GameHudProps> = ({
   onJoinRoom,
   mobileTouchEnabled,
   minimapOpen,
+  onToggleMinimap,
   onSaveGame,
   onOpenTrialTower,
   onStartTrialFloor,
@@ -634,6 +638,8 @@ export const GameHud: React.FC<GameHudProps> = ({
   onToggleWorldMap,
   onToggleMount,
   onStopSpectating,
+  onAcceptTeleport,
+  onDeclineTeleport,
   onPlaceMapPing,
   onPlantFarmSeed,
   onWaterFarmTile,
@@ -1630,6 +1636,23 @@ export const GameHud: React.FC<GameHudProps> = ({
             </button>
           )}
 
+          {/* Minimap Radar Toggle Button */}
+          {onToggleMinimap && (
+            <button
+              type="button"
+              onClick={onToggleMinimap}
+              title={minimapOpen ? '미니맵 숨기기' : '미니맵 레이더 보이기'}
+              aria-label="미니맵 표시 전환"
+              className={`w-9 sm:w-10 flex items-center justify-center transition-colors cursor-pointer ${
+                minimapOpen
+                  ? 'bg-[#183446] text-[#67e8f9]'
+                  : 'text-[#dce3ec] hover:bg-white/[0.06]'
+              }`}
+            >
+              <Compass className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+            </button>
+          )}
+
           {/* Settings (Includes In-Game Features Tab) */}
           <button
             type="button"
@@ -1765,6 +1788,28 @@ export const GameHud: React.FC<GameHudProps> = ({
             >
               <span>{hud.isMounted ? '🐎 탑승중' : '🐎 탈것'}</span>
             </button>
+          )}
+          {hud.pendingTeleportRequest && onAcceptTeleport && (
+            <div className="flex items-center gap-1 p-0.5 rounded bg-[#0b1b17] border border-[#38f2c8]/60 shadow-[0_0_12px_rgba(56,242,200,0.4)] animate-bounce">
+              <button
+                type="button"
+                onClick={onAcceptTeleport}
+                title={`${hud.pendingTeleportRequest.fromPlayerName}님의 순간이동 요청 수락`}
+                className="flex items-center gap-1 px-2 py-1 rounded bg-[#38f2c8] hover:bg-[#5df7d4] text-[#052e16] text-[10px] sm:text-[11px] font-extrabold cursor-pointer whitespace-nowrap"
+              >
+                <span>⚡ {hud.pendingTeleportRequest.fromPlayerName} 순간이동 수락</span>
+              </button>
+              {onDeclineTeleport && (
+                <button
+                  type="button"
+                  onClick={onDeclineTeleport}
+                  title="순간이동 요청 거절"
+                  className="px-1.5 py-1 rounded bg-[#ef4444]/20 hover:bg-[#ef4444]/40 text-[#fca5a5] text-[10px] font-bold cursor-pointer"
+                >
+                  ✕
+                </button>
+              )}
+            </div>
           )}
           {hud.spectatingPlayerId && onStopSpectating && (
             <button
@@ -4123,6 +4168,22 @@ export const GameHud: React.FC<GameHudProps> = ({
                 <Smile className="w-3 h-3" />
                 <span>감정(B)</span>
               </button>
+
+              {onToggleMount && (
+                <button
+                  type="button"
+                  onClick={onToggleMount}
+                  title="탈것 탑승/해제 (단축키 Y · 이동 속도 +85%)"
+                  className={`flex items-center gap-1 px-2.5 py-1 rounded text-[11px] font-bold transition-colors cursor-pointer whitespace-nowrap ${
+                    hud.isMounted
+                      ? 'bg-[#0284c7] text-white border border-[#7dd3fc] shadow-[0_0_12px_rgba(56,189,248,0.5)]'
+                      : 'bg-[#1c2e42] hover:bg-[#253d57] text-[#bae6fd] border border-[#38bdf8]/45'
+                  }`}
+                >
+                  <span>🐎</span>
+                  <span>{hud.isMounted ? '탑승중(Y)' : '탈것(Y)'}</span>
+                </button>
+              )}
 
               {onToggleWorldMap && (
                 <button

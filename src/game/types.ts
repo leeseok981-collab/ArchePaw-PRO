@@ -4443,4 +4443,9 @@ export interface HudSnapshot {
   guardianPetHp?: number;
   guardianPetMaxHp?: number;
   guardianPetTargetName?: string | null;
+  // 순간이동 요청 시스템 (Teleport Request)
+  pendingTeleportRequest?: {
+    fromPlayerId: string;
+    fromPlayerName: string;
+  } | null;
 }

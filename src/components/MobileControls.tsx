@@ -39,6 +39,7 @@ interface MobileControlsProps {
   onCastSkill: (skillId: AnySkillId) => void;
   onTriggerSkillSlot?: (slotIndex: number) => void;
   onToggleHousing: () => void;
+  onToggleMount?: () => void;
   onConfirmHousing: () => void;
   onRotateHousing: () => void;
   onExitHousing: () => void;
@@ -61,6 +62,7 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
   onCastSkill,
   onTriggerSkillSlot,
   onToggleHousing,
+  onToggleMount,
   onConfirmHousing,
   onRotateHousing,
   onExitHousing,
@@ -445,6 +447,33 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
           >
             <Hammer className="w-3.5 h-3.5" />
           </button>
+
+          {/* Quick Mount Toggle Button for Mobile */}
+          {onToggleMount && (
+            <button
+              type="button"
+              onPointerDown={(e) => {
+                e.stopPropagation();
+                e.preventDefault();
+                onToggleMount();
+              }}
+              aria-label="탈것 탑승"
+              style={{
+                width: housingBtnSize,
+                height: housingBtnSize,
+                right: housingBtnSize + 10,
+                bottom: primarySize + jumpSize + 18,
+                touchAction: 'none',
+              }}
+              className={`pointer-events-auto absolute rounded-full border text-xs flex items-center justify-center shadow-md active:scale-90 cursor-pointer ${
+                hud.isMounted
+                  ? 'bg-[#0284c7] border-[#7dd3fc] text-white shadow-[0_0_10px_rgba(56,189,248,0.6)]'
+                  : 'bg-[#0e1520]/76 border-white/18 text-[#bae6fd]'
+              }`}
+            >
+              🐎
+            </button>
+          )}
 
           {/* Jump / Creative Ascend Button tucked right above primary Attack */}
           <button

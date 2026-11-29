@@ -500,6 +500,8 @@ export class GameEngine {
   // 주거지 가옥 수호 펫 시스템 (House Guardian Pet)
   private guardianPet: GuardianPetEntity | null = null;
   private guardianPetSpawnTimer = 0;
+  // 순간이동 요청/수락 시스템 (Teleport Request)
+  private pendingTeleportRequest: { fromPlayerId: string; fromPlayerName: string; expiresAt: number } | null = null;
   private mapPings: MapPing[] = [];
   private pingBeaconsGroup: THREE.Group | null = null;
   private pingBeacons = new Map<
@@ -1763,6 +1765,61 @@ export class GameEngine {
 
   public stopSpectating(): void {
     this.spectatePlayer(null);
+  }
+
+  // ---------------- TELEPORT SYSTEM (플레이어 순간이동 요청/수락 시스템) ----------------
+
+  public requestTeleportToPlayer(targetPlayerId: string): boolean {
+    if (this.phase !== 'playing') return false;
+    const target = this.remotePlayers.get(targetPlayerId);
+    if (!target) {
+      this.showBanner(tx('순간이동을 요청할 대상을 찾을 수 없습니다', 'Target player not found', 'テレポートを要請する対象が見つかりません'));
+      return false;
+    }
+    this.mpClient?.sendTeleportRequest(targetPlayerId);
+    this.showBanner(tx(`[순간이동] ${target.name}님에게 순간이동을 요청했습니다...`, `[Teleport] Requested teleport to ${target.name}...`, `[テレポート] ${target.name}さんにテレポートを要請しました...`));
+    this.sound.playSkillDash();
+    return true;
+  }
+
+  public acceptTeleportRequest(fromPlayerId?: string): boolean {
+    if (this.phase !== 'playing') return false;
+    const req = this.pendingTeleportRequest;
+    if (!req || (fromPlayerId && req.fromPlayerId !== fromPlayerId)) {
+      this.showBanner(tx('수락할 순간이동 요청이 없습니다', 'No pending teleport request', '承認するテレポート要請がありません'));
+      return false;
+    }
+    const requesterName = req.fromPlayerName;
+    const reqId = req.fromPlayerId;
+    this.pendingTeleportRequest = null;
+    this.mpClient?.sendTeleportAccept(reqId);
+    this.showBanner(tx(`[순간이동] ${requesterName}님의 순간이동 요청을 수락했습니다!`, `[Teleport] Accepted teleport request from ${requesterName}!`, `[テレポート] ${requesterName}さんのテレポート要請を承認しました！`));
+    this.sound.playSkillSlam();
+    this.particles?.spawnRing(this.playerX, this.playerY + 0.15, this.playerZ, 0x38f2c8, 2.5);
+    this.emitHudSnapshot();
+    return true;
+  }
+
+  public declineTeleportRequest(): void {
+    if (this.pendingTeleportRequest) {
+      const name = this.pendingTeleportRequest.fromPlayerName;
+      this.pendingTeleportRequest = null;
+      this.showBanner(tx(`[순간이동] ${name}님의 요청을 거절했습니다`, `[Teleport] Declined teleport request from ${name}`, `[テレポート] ${name}さんの要請を拒否しました`));
+      this.emitHudSnapshot();
+    }
+  }
+
+  public teleportTo(x: number, y: number, z: number): void {
+    this.playerX = x;
+    this.playerZ = z;
+    this.playerY = Math.max(y, getTerrainHeight(x, z));
+    this.velX = 0;
+    this.velY = 0;
+    this.velZ = 0;
+    this.catRig.root.position.set(this.playerX, this.playerY + (this.isMounted ? 0.72 : 0), this.playerZ);
+    this.particles?.spawnBurst(this.playerX, this.playerY + 0.8, this.playerZ, 0x38f2c8, 24, 4.5);
+    this.sound.playSkillSlam();
+    this.emitHudSnapshot();
   }
 
   // ---------------- MOUNT SYSTEM (탑승 동물 탈것 시스템) ----------------
@@ -6863,6 +6920,32 @@ export class GameEngine {
           );
         }
       },
+      onTeleportRequest: (req) => {
+        this.pendingTeleportRequest = {
+          fromPlayerId: req.fromPlayerId,
+          fromPlayerName: req.fromPlayerName,
+          expiresAt: Date.now() + 25000,
+        };
+        this.sound.playSkillDash();
+        this.showBanner(
+          tx(
+            `[순간이동 요청] ${req.fromPlayerName}님이 내 위치로 순간이동을 요청했습니다! (지도 또는 화면 상단에서 수락 가능)`,
+            `[Teleport Request] ${req.fromPlayerName} wants to teleport to you!`,
+            `[テレポート要請] ${req.fromPlayerName}さんがあなたの位置へのテレポートを要請しました！`,
+          ),
+        );
+        this.emitHudSnapshot();
+      },
+      onTeleportAccept: (acc) => {
+        this.showBanner(
+          tx(
+            `[순간이동 성공] ${acc.acceptorPlayerName}님이 요청을 수락하여 위치로 순간이동했습니다!`,
+            `[Teleport Success] ${acc.acceptorPlayerName} accepted your request! Teleported!`,
+            `[テレポート成功] ${acc.acceptorPlayerName}さんが要請を承認しました！`,
+          ),
+        );
+        this.teleportTo(acc.x, acc.y, acc.z);
+      },
     });
     this.mpRoomId = this.mpClient.roomId;
     if (this.mpPlayerName) {
@@ -8261,6 +8344,8 @@ export class GameEngine {
       } else if (e.code === 'KeyM') {
         if (this.cameraLocked) this.setCameraLocked(false, true);
         this.callbacks.onToggleWorldMap?.();
+      } else if (e.code === 'KeyY') {
+        this.toggleMount();
       } else if (e.code === 'Digit1') {
         this.activateHotbarSlot(0);
       } else if (e.code === 'Digit2') {
@@ -15263,6 +15348,13 @@ export class GameEngine {
       guardianPetHp: this.guardianPet?.hp ?? 0,
       guardianPetMaxHp: this.guardianPet?.maxHp ?? 120,
       guardianPetTargetName: this.guardianPet?.targetMonster ? tr(this.guardianPet.targetMonster.label) : null,
+      pendingTeleportRequest:
+        this.pendingTeleportRequest && this.pendingTeleportRequest.expiresAt > Date.now()
+          ? {
+              fromPlayerId: this.pendingTeleportRequest.fromPlayerId,
+              fromPlayerName: this.pendingTeleportRequest.fromPlayerName,
+            }
+          : null,
     });
   }
 

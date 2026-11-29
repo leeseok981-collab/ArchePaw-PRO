@@ -17,6 +17,7 @@ export interface VoiceClientCallbacks {
   onParticipantsChange: (participants: VoiceParticipantState[]) => void;
   onMicMutedChange: (muted: boolean) => void;
   onDisconnectedUnexpectedly: (reason?: string) => void;
+  onScreenShareTrackChange?: (track: MediaStreamTrack | null, identity?: string) => void;
 }
 
 interface AttachedAudioNode {
@@ -175,6 +176,8 @@ export class ArchiTalkVoiceClient {
         if (this.room !== room) return;
         if (track.kind === Track.Kind.Audio) {
           this.attachRemoteAudioTrack(participant.identity, track);
+        } else if (track.kind === Track.Kind.Video && track.mediaStreamTrack) {
+          this.callbacks.onScreenShareTrackChange?.(track.mediaStreamTrack, participant.identity);
         }
         syncAll();
       },
@@ -185,6 +188,8 @@ export class ArchiTalkVoiceClient {
       (track: RemoteTrack, _pub: RemoteTrackPublication, participant: RemoteParticipant) => {
         if (track.kind === Track.Kind.Audio) {
           this.detachRemoteAudioTrack(participant.identity, track);
+        } else if (track.kind === Track.Kind.Video) {
+          this.callbacks.onScreenShareTrackChange?.(null, participant.identity);
         }
         syncAll();
       },
@@ -239,6 +244,15 @@ export class ArchiTalkVoiceClient {
     if (!this.room) return false;
     try {
       await this.room.localParticipant.setScreenShareEnabled(true);
+      const localScreenPub = Array.from(this.room.localParticipant.videoTrackPublications.values()).find(
+        (p) => p.source === Track.Source.ScreenShare || p.trackName.includes('screen'),
+      );
+      if (localScreenPub?.track?.mediaStreamTrack) {
+        this.callbacks.onScreenShareTrackChange?.(
+          localScreenPub.track.mediaStreamTrack,
+          this.room.localParticipant.identity,
+        );
+      }
       this.emitParticipants();
       return true;
     } catch (err) {
@@ -251,6 +265,7 @@ export class ArchiTalkVoiceClient {
     if (!this.room) return;
     try {
       await this.room.localParticipant.setScreenShareEnabled(false);
+      this.callbacks.onScreenShareTrackChange?.(null, this.room.localParticipant.identity);
       this.emitParticipants();
     } catch (err) {
       console.warn('Screen share stop failed:', err);

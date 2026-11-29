@@ -4,6 +4,7 @@ import {
   GripHorizontal,
   Mic,
   MicOff,
+  Minimize2,
   Phone,
   PhoneIncoming,
   PhoneOff,
@@ -41,8 +42,11 @@ interface VoiceCallWindowProps {
   onChangePeerVolume: (vol: number) => void;
   onRetryConnect: () => void;
   isScreenSharing?: boolean;
+  screenShareTrack?: MediaStreamTrack | null;
   onOpenScreenShareModal: () => void;
   onStopScreenShare: () => void;
+  callMinimized?: boolean;
+  onToggleMinimizeCall?: () => void;
 }
 
 function formatTimer(sec: number): string {
@@ -109,10 +113,24 @@ export const VoiceCallWindow: React.FC<VoiceCallWindowProps> = ({
   onChangePeerVolume,
   onRetryConnect,
   isScreenSharing = false,
+  screenShareTrack = null,
   onOpenScreenShareModal,
   onStopScreenShare,
+  callMinimized = false,
+  onToggleMinimizeCall,
 }) => {
   const isLight = theme === 'light';
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+
+  React.useEffect(() => {
+    if (videoRef.current && screenShareTrack) {
+      const stream = new MediaStream([screenShareTrack]);
+      videoRef.current.srcObject = stream;
+      videoRef.current.play().catch(() => {});
+    } else if (videoRef.current) {
+      videoRef.current.srcObject = null;
+    }
+  }, [screenShareTrack]);
   const dragRef = useRef<{ startX: number; startY: number; origX: number; origY: number } | null>(null);
   const resizeRef = useRef<{ startX: number; startY: number; origW: number; origH: number } | null>(null);
 
@@ -270,7 +288,7 @@ export const VoiceCallWindow: React.FC<VoiceCallWindowProps> = ({
       )}
 
       {/* Discord-style Draggable & Resizable Active Voice Call Window */}
-      {activeCall && (
+      {activeCall && !callMinimized && (
         <div
           className={`fixed z-[70] flex flex-col rounded-2xl border shadow-2xl overflow-hidden pointer-events-auto select-none ${
             isLight
@@ -308,13 +326,25 @@ export const VoiceCallWindow: React.FC<VoiceCallWindowProps> = ({
               />
               <span className="text-xs font-bold truncate">아키톡 음성 통화</span>
             </div>
-            <span className="font-mono-num text-[11px] font-bold px-2 py-0.5 rounded bg-black/20">
-              {voicePhase === 'connected' || voicePhase === 'reconnecting'
-                ? formatTimer(callElapsedSec)
-                : voicePhase === 'ringing_out'
-                  ? '호출 중'
-                  : '연결'}
-            </span>
+            <div className="flex items-center gap-1.5 shrink-0">
+              <span className="font-mono-num text-[11px] font-bold px-2 py-0.5 rounded bg-black/20">
+                {voicePhase === 'connected' || voicePhase === 'reconnecting'
+                  ? formatTimer(callElapsedSec)
+                  : voicePhase === 'ringing_out'
+                    ? '호출 중'
+                    : '연결'}
+              </span>
+              {onToggleMinimizeCall && (
+                <button
+                  type="button"
+                  onClick={onToggleMinimizeCall}
+                  title="통화 창 최소화 (하단 반투명 미니 HUD로 전환)"
+                  className="p-1 rounded-md hover:bg-white/10 text-slate-300 hover:text-white cursor-pointer transition-colors"
+                >
+                  <Minimize2 className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </div>
           </div>
 
           {/* Body */}
@@ -358,6 +388,23 @@ export const VoiceCallWindow: React.FC<VoiceCallWindowProps> = ({
               <div className="p-2 rounded-xl bg-[#ef4444]/15 border border-[#ef4444]/35 text-[11px] text-[#fca5a5] flex items-start gap-1.5">
                 <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-0.5 text-[#f87171]" />
                 <div className="flex-1 leading-snug">{voiceError}</div>
+              </div>
+            )}
+
+            {/* Screen Share Video Stream Viewport */}
+            {screenShareTrack && (
+              <div className="rounded-xl overflow-hidden bg-black border border-[#38f2c8]/40 relative aspect-video flex items-center justify-center shadow-inner">
+                <video
+                  ref={videoRef}
+                  autoPlay
+                  playsInline
+                  muted
+                  className="w-full h-full object-contain"
+                />
+                <div className="absolute top-2 left-2 px-2 py-0.5 rounded bg-black/70 backdrop-blur text-[10px] text-[#38f2c8] font-bold flex items-center gap-1.5">
+                  <span className="w-2 h-2 rounded-full bg-[#38f2c8] animate-pulse" />
+                  <span>실시간 화면 공유 중</span>
+                </div>
               </div>
             )}
 

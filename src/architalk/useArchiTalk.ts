@@ -114,6 +114,9 @@ export function useArchiTalk({
   const [peerVolume, setPeerVolumeState] = useState<number>(1.0);
   const [callElapsedSec, setCallElapsedSec] = useState<number>(0);
   const [isScreenSharing, setIsScreenSharing] = useState<boolean>(false);
+  const [screenShareTrack, setScreenShareTrack] = useState<MediaStreamTrack | null>(null);
+  const [screenShareIdentity, setScreenShareIdentity] = useState<string | null>(null);
+  const [callMinimized, setCallMinimized] = useState<boolean>(false);
 
   const wsRef = useRef<WebSocket | null>(null);
   const voiceClientRef = useRef<ArchiTalkVoiceClient | null>(null);
@@ -257,6 +260,9 @@ export function useArchiTalk({
     setParticipants([]);
     setMicMuted(false);
     setIsScreenSharing(false);
+    setScreenShareTrack(null);
+    setScreenShareIdentity(null);
+    setCallMinimized(false);
   }, []);
 
   const startScreenShare = useCallback(async () => {
@@ -315,6 +321,10 @@ export function useArchiTalk({
                 reason ||
                   tx('음성 통화 연결이 끊어졌습니다.', 'Voice call disconnected.', '音声通話が切断されました。'),
               );
+            },
+            onScreenShareTrackChange: (track, identity) => {
+              setScreenShareTrack(track);
+              setScreenShareIdentity(identity || null);
             },
           });
         }
@@ -1195,5 +1205,9 @@ export function useArchiTalk({
     isScreenSharing,
     startScreenShare,
     stopScreenShare,
+    screenShareTrack,
+    screenShareIdentity,
+    callMinimized,
+    setCallMinimized,
   };
 }

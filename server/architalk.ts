@@ -1300,8 +1300,12 @@ export function registerArchiTalkRoutes(app: express.Express): ArchiTalkSetupRes
       room: call.livekit_room_name,
       canPublish: true,
       canSubscribe: true,
-      canPublishSources: [TrackSource.MICROPHONE],
-      canPublishData: false,
+      canPublishSources: [
+        TrackSource.MICROPHONE,
+        TrackSource.SCREEN_SHARE,
+        TrackSource.SCREEN_SHARE_AUDIO,
+      ],
+      canPublishData: true,
     });
 
     const jwt = await token.toJwt();

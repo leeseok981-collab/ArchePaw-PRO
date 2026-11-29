@@ -1233,6 +1233,36 @@ async function startServer() {
               playerId,
             );
           }
+        } else if (act.type === 'teleport:request') {
+          const targetPlayerId = typeof act.targetPlayerId === 'string' ? act.targetPlayerId.trim() : '';
+          const target = room.players.get(targetPlayerId);
+          if (target && targetPlayerId !== playerId) {
+            const reqPayload = {
+              type: 'teleport:request',
+              fromPlayerId: playerId,
+              fromPlayerName: entry.state.name,
+              targetPlayerId,
+            };
+            if (target.ws && target.ws.readyState === WebSocket.OPEN) {
+              target.ws.send(JSON.stringify(reqPayload));
+            }
+          }
+        } else if (act.type === 'teleport:accept') {
+          const requesterPlayerId = typeof act.requesterPlayerId === 'string' ? act.requesterPlayerId.trim() : '';
+          const requester = room.players.get(requesterPlayerId);
+          if (requester) {
+            const accPayload = {
+              type: 'teleport:accept',
+              acceptorPlayerId: playerId,
+              acceptorPlayerName: entry.state.name,
+              x: entry.state.x,
+              y: entry.state.y,
+              z: entry.state.z,
+            };
+            if (requester.ws && requester.ws.readyState === WebSocket.OPEN) {
+              requester.ws.send(JSON.stringify(accPayload));
+            }
+          }
         }
       }
     }
@@ -1611,6 +1641,44 @@ async function startServer() {
             playerId,
           );
         }
+      }
+
+      if (type === 'teleport:request') {
+        const targetPlayerId = typeof msg.targetPlayerId === 'string' ? msg.targetPlayerId.trim() : '';
+        const target = room.players.get(targetPlayerId);
+        const client = room.players.get(playerId);
+        if (target && targetPlayerId !== playerId) {
+          const reqPayload = {
+            type: 'teleport:request',
+            fromPlayerId: playerId,
+            fromPlayerName: client?.state.name || playerName,
+            targetPlayerId,
+          };
+          if (target.ws && target.ws.readyState === WebSocket.OPEN) {
+            target.ws.send(JSON.stringify(reqPayload));
+          }
+        }
+        return;
+      }
+
+      if (type === 'teleport:accept') {
+        const requesterPlayerId = typeof msg.requesterPlayerId === 'string' ? msg.requesterPlayerId.trim() : '';
+        const requester = room.players.get(requesterPlayerId);
+        const client = room.players.get(playerId);
+        if (requester && client) {
+          const accPayload = {
+            type: 'teleport:accept',
+            acceptorPlayerId: playerId,
+            acceptorPlayerName: client.state.name || playerName,
+            x: client.state.x,
+            y: client.state.y,
+            z: client.state.z,
+          };
+          if (requester.ws && requester.ws.readyState === WebSocket.OPEN) {
+            requester.ws.send(JSON.stringify(accPayload));
+          }
+        }
+        return;
       }
     });
 

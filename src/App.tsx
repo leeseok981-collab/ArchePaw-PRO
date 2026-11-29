@@ -414,10 +414,7 @@ function ArchePawApp() {
     if (typeof window === 'undefined') return true;
     return window.innerWidth >= 820;
   });
-  const [minimapOpen, setMinimapOpen] = useState<boolean>(() => {
-    if (typeof window === 'undefined') return true;
-    return window.innerWidth >= 768;
-  });
+  const [minimapOpen, setMinimapOpen] = useState<boolean>(true);
   const [emoteWheelOpen, setEmoteWheelOpen] = useState(false);
   const [masteryOpen, setMasteryOpen] = useState(false);
   const [trialTowerOpen, setTrialTowerOpen] = useState(false);
@@ -2160,6 +2157,7 @@ function ArchePawApp() {
                 onJoinRoom={handleJoinRoom}
                 mobileTouchEnabled={mobileTouchEnabled}
                 minimapOpen={minimapOpen}
+                onToggleMinimap={() => setMinimapOpen((v) => !v)}
                 onSaveGame={handleSaveGame}
                 onOpenTrialTower={openTrialTower}
                 onStartTrialFloor={handleStartTrialFloor}
@@ -2179,6 +2177,8 @@ function ArchePawApp() {
                 onToggleWorldMap={toggleWorldMap}
                 onToggleMount={() => engineRef.current?.toggleMount()}
                 onStopSpectating={() => engineRef.current?.stopSpectating()}
+                onAcceptTeleport={() => engineRef.current?.acceptTeleportRequest()}
+                onDeclineTeleport={() => engineRef.current?.declineTeleportRequest()}
                 onPlaceMapPing={handlePlaceMapPing}
                 onPlantFarmSeed={handlePlantFarmSeed}
                 onWaterFarmTile={handleWaterFarmTile}
@@ -2207,6 +2207,7 @@ function ArchePawApp() {
                   onCastSkill={handleCastSkill}
                   onTriggerSkillSlot={handleTriggerSkillSlot}
                   onToggleHousing={handleToggleHousing}
+                  onToggleMount={() => engineRef.current?.toggleMount()}
                   onConfirmHousing={handleConfirmHousing}
                   onRotateHousing={() => handleRotateHousing(1)}
                   onExitHousing={handleExitHousing}
@@ -2442,6 +2443,9 @@ function ArchePawApp() {
             onClose={() => setWorldMapOpen(false)}
             onPlaceMapPing={handlePlaceMapPing}
             onSpectatePlayer={(pid) => engineRef.current?.spectatePlayer(pid)}
+            onRequestTeleport={(pid) => engineRef.current?.requestTeleportToPlayer(pid)}
+            onAcceptTeleport={() => engineRef.current?.acceptTeleportRequest()}
+            onDeclineTeleport={() => engineRef.current?.declineTeleportRequest()}
           />
         )}
 
@@ -2526,30 +2530,46 @@ function ArchePawApp() {
         onDeleteMessage={(friendKey, messageId) => void archiTalk.deleteMessage(friendKey, messageId)}
       />
 
-      {/* Bottom Call Ticker when voice call is active and call window is minimized/closed */}
-      {archiTalk.activeCall && archiTalk.voicePhase !== 'idle' && (archiTalk.windowMode === 'minimized' || archiTalk.windowMode === 'closed') && (
-        <div className="fixed bottom-14 left-1/2 -translate-x-1/2 z-[60] flex items-center gap-3 px-4 py-2 rounded-2xl bg-[#0f172a]/95 border border-emerald-500/60 text-white shadow-2xl backdrop-blur-md pointer-events-auto">
-          <div className="w-2.5 h-2.5 rounded-full bg-emerald-400 animate-ping" />
-          <span className="text-xs font-bold text-emerald-300">📞 통화 중</span>
-          <span className="text-xs font-semibold text-slate-200">
-            {archiTalk.activeCall.callerKey === archiTalk.me?.playerKey
-              ? archiTalk.activeCall.calleeNickname
-              : archiTalk.activeCall.callerNickname}{' '}
-            ({archiTalk.micMuted ? '마이크 음소거' : '마이크 켜짐'})
-          </span>
+      {/* Bottom Translucent Minimal HUD during voice call (Shows Player, Mic On/Off & Quick Maximize) */}
+      {archiTalk.activeCall && archiTalk.voicePhase !== 'idle' && (archiTalk.callMinimized || archiTalk.windowMode === 'minimized' || archiTalk.windowMode === 'closed') && (
+        <div className="fixed bottom-12 left-1/2 -translate-x-1/2 z-[60] flex items-center gap-3 px-3.5 py-1.5 rounded-full bg-black/40 border border-white/15 text-white shadow-lg backdrop-blur-md pointer-events-auto select-none transition-all">
+          <div className="flex items-center gap-2">
+            <span
+              className={`w-2 h-2 rounded-full ${
+                archiTalk.voicePhase === 'connected'
+                  ? 'bg-emerald-400 animate-pulse'
+                  : 'bg-amber-400 animate-ping'
+              }`}
+            />
+            <span className="text-[11px] font-medium text-white/80">
+              {archiTalk.activeCall.callerKey === archiTalk.me?.playerKey
+                ? archiTalk.activeCall.calleeNickname
+                : archiTalk.activeCall.callerNickname}
+            </span>
+            <span className="text-white/30 text-xs">·</span>
+            <button
+              type="button"
+              onClick={() => void archiTalk.toggleMicMute()}
+              className={`text-[11px] font-semibold cursor-pointer px-1.5 py-0.5 rounded transition-colors ${
+                archiTalk.micMuted
+                  ? 'text-rose-400 hover:text-rose-300'
+                  : 'text-emerald-400 hover:text-emerald-300'
+              }`}
+              title="클릭하여 마이크 켜기/끄기 전환"
+            >
+              {archiTalk.micMuted ? '마이크 끄기' : '마이크 켜기'}
+            </button>
+          </div>
           <button
             type="button"
-            onClick={() => archiTalk.setWindowMode('split')}
-            className="px-2.5 py-1 rounded-xl bg-emerald-500/25 hover:bg-emerald-500/40 text-emerald-300 text-[11px] font-bold cursor-pointer"
+            onClick={() => {
+              archiTalk.setCallMinimized(false);
+              archiTalk.setWindowMode('split');
+            }}
+            className="text-[10px] text-white/50 hover:text-white px-1.5 py-0.5 rounded bg-white/10 hover:bg-white/20 transition-colors cursor-pointer"
+            title="통화 창 확대하기"
           >
-            통화창 열기
-          </button>
-          <button
-            type="button"
-            onClick={() => void archiTalk.endOrCancelCall()}
-            className="px-2 py-1 rounded-xl bg-rose-500/25 hover:bg-rose-500/40 text-rose-300 text-[11px] font-bold cursor-pointer"
-          >
-            통화 종료
+            창 열기
           </button>
         </div>
       )}
@@ -2574,8 +2594,11 @@ function ArchePawApp() {
         onChangePeerVolume={archiTalk.setPeerVolume}
         onRetryConnect={archiTalk.retryVoiceConnect}
         isScreenSharing={archiTalk.isScreenSharing}
+        screenShareTrack={archiTalk.screenShareTrack}
         onOpenScreenShareModal={() => setIsScreenShareModalOpen(true)}
         onStopScreenShare={() => void archiTalk.stopScreenShare()}
+        callMinimized={archiTalk.callMinimized}
+        onToggleMinimizeCall={() => archiTalk.setCallMinimized((v) => !v)}
       />
 
       <ScreenShareModal

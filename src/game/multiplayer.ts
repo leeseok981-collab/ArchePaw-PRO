@@ -86,6 +86,17 @@ export interface MultiplayerCallbacks {
     label: string;
     playerName: string;
   }) => void;
+  onTeleportRequest?: (req: {
+    fromPlayerId: string;
+    fromPlayerName: string;
+  }) => void;
+  onTeleportAccept?: (acc: {
+    acceptorPlayerId: string;
+    acceptorPlayerName: string;
+    x: number;
+    y: number;
+    z: number;
+  }) => void;
 }
 
 const NAME_STORAGE_KEY = 'archepaw_player_name_v1';
@@ -385,6 +396,34 @@ export class MultiplayerClient {
             if (msg.gameMode === 'creative' || msg.gameMode === 'survival') {
               this.roomGameMode = msg.gameMode;
               this.callbacks.onRoomModeChange?.(msg.gameMode);
+            }
+            break;
+          case 'teleport:request':
+            if (
+              typeof msg.fromPlayerId === 'string' &&
+              typeof msg.fromPlayerName === 'string'
+            ) {
+              this.callbacks.onTeleportRequest?.({
+                fromPlayerId: msg.fromPlayerId,
+                fromPlayerName: msg.fromPlayerName,
+              });
+            }
+            break;
+          case 'teleport:accept':
+            if (
+              typeof msg.acceptorPlayerId === 'string' &&
+              typeof msg.acceptorPlayerName === 'string' &&
+              typeof msg.x === 'number' &&
+              typeof msg.y === 'number' &&
+              typeof msg.z === 'number'
+            ) {
+              this.callbacks.onTeleportAccept?.({
+                acceptorPlayerId: msg.acceptorPlayerId,
+                acceptorPlayerName: msg.acceptorPlayerName,
+                x: msg.x,
+                y: msg.y,
+                z: msg.z,
+              });
             }
             break;
           case 'player:event':
@@ -848,6 +887,24 @@ export class MultiplayerClient {
     label: string,
   ): void {
     const payload = { type: 'player:event', kind, label };
+    if (this.transport === 'ws' && this.ws?.readyState === WebSocket.OPEN) {
+      this.ws.send(JSON.stringify(payload));
+    } else if (this.transport === 'http') {
+      this.pendingActions.push(payload);
+    }
+  }
+
+  public sendTeleportRequest(targetPlayerId: string): void {
+    const payload = { type: 'teleport:request', targetPlayerId };
+    if (this.transport === 'ws' && this.ws?.readyState === WebSocket.OPEN) {
+      this.ws.send(JSON.stringify(payload));
+    } else if (this.transport === 'http') {
+      this.pendingActions.push(payload);
+    }
+  }
+
+  public sendTeleportAccept(requesterPlayerId: string): void {
+    const payload = { type: 'teleport:accept', requesterPlayerId };
     if (this.transport === 'ws' && this.ws?.readyState === WebSocket.OPEN) {
       this.ws.send(JSON.stringify(payload));
     } else if (this.transport === 'http') {

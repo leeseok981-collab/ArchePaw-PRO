@@ -40,6 +40,9 @@ interface WorldMapModalProps {
   onClose: () => void;
   onPlaceMapPing: (kind: MapPingKind, x?: number, z?: number) => void;
   onSpectatePlayer?: (playerId: string | null) => void;
+  onRequestTeleport?: (playerId: string) => void;
+  onAcceptTeleport?: () => void;
+  onDeclineTeleport?: () => void;
 }
 
 interface MapLayerState {
@@ -71,6 +74,9 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
   onClose,
   onPlaceMapPing,
   onSpectatePlayer,
+  onRequestTeleport,
+  onAcceptTeleport,
+  onDeclineTeleport,
 }) => {
   const [zoom, setZoom] = useState(1.25);
   const [pan, setPan] = useState<{ x: number; z: number }>({ x: 0, z: 0 });
@@ -465,6 +471,34 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
                     </button>
                   </div>
 
+                  {hud.pendingTeleportRequest && (
+                    <div className="p-2 mb-1.5 rounded-lg bg-[#38f2c8]/15 border border-[#38f2c8]/40 space-y-1.5">
+                      <div className="text-[10px] text-[#38f2c8] font-bold">
+                        ⚡ {hud.pendingTeleportRequest.fromPlayerName}님의 순간이동 요청
+                      </div>
+                      <div className="flex items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onAcceptTeleport?.();
+                            setSpectateMenuOpen(false);
+                            onClose();
+                          }}
+                          className="flex-1 py-1 rounded bg-[#22c55e] hover:bg-[#16a34a] text-[#052e16] text-[10px] font-extrabold cursor-pointer text-center"
+                        >
+                          수락 (내 위치로)
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => onDeclineTeleport?.()}
+                          className="px-2 py-1 rounded bg-[#ef4444]/20 hover:bg-[#ef4444]/30 text-[#fca5a5] text-[10px] font-bold cursor-pointer"
+                        >
+                          거절
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
                   {hud.spectatingPlayerId && (
                     <button
                       type="button"
@@ -488,31 +522,51 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
                       const isSpectatingThis = hud.spectatingPlayerId === rp.id;
                       const spec = getClassSpec(rp.playerClass || 'warrior');
                       return (
-                        <button
+                        <div
                           key={rp.id}
-                          type="button"
-                          onClick={() => {
-                            onSpectatePlayer?.(rp.id);
-                            setSpectateMenuOpen(false);
-                            onClose();
-                          }}
-                          className={`flex items-center justify-between px-2.5 py-1.5 rounded-lg border text-[11px] cursor-pointer transition-colors ${
+                          className={`flex items-center justify-between p-1.5 rounded-lg border text-[11px] transition-colors ${
                             isSpectatingThis
                               ? 'bg-[#1d4ed8] border-[#93c5fd] text-white'
-                              : 'bg-[#131d2b] hover:bg-[#1e2d42] border-white/10 text-[#e2e8f0]'
+                              : 'bg-[#131d2b] border-white/10 text-[#e2e8f0]'
                           }`}
                         >
-                          <div className="flex items-center gap-2 min-w-0">
+                          <div className="flex items-center gap-1.5 min-w-0 flex-1">
                             <span
-                              className="w-2.5 h-2.5 rounded-full shrink-0"
+                              className="w-2 h-2 rounded-full shrink-0"
                               style={{ backgroundColor: spec.accentHex }}
                             />
                             <span className="font-semibold truncate">{rp.name}</span>
+                            <span className="text-[9px] text-[#94a3b8] shrink-0 font-mono-num">
+                              {spec.name}
+                            </span>
                           </div>
-                          <span className="text-[10px] text-[#94a3b8] shrink-0 font-mono-num ml-2">
-                            {spec.name}
-                          </span>
-                        </button>
+                          <div className="flex items-center gap-1 shrink-0 ml-1.5">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                onRequestTeleport?.(rp.id);
+                                setSpectateMenuOpen(false);
+                                onClose();
+                              }}
+                              title={`${rp.name}님에게 순간이동 요청`}
+                              className="px-2 py-0.5 rounded bg-[#38f2c8]/20 hover:bg-[#38f2c8]/35 border border-[#38f2c8]/50 text-[#38f2c8] text-[10px] font-bold cursor-pointer"
+                            >
+                              이동 요청
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                onSpectatePlayer?.(rp.id);
+                                setSpectateMenuOpen(false);
+                                onClose();
+                              }}
+                              title="관전하기"
+                              className="px-2 py-0.5 rounded bg-white/10 hover:bg-white/20 text-[#e2e8f0] text-[10px] font-bold cursor-pointer"
+                            >
+                              관전
+                            </button>
+                          </div>
+                        </div>
                       );
                     })
                   )}
