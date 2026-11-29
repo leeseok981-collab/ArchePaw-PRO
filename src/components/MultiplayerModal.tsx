@@ -131,6 +131,7 @@ interface MultiplayerModalProps {
   onOpenArchiTalk?: () => void;
   onOpenArchiTalkChat?: (friendKey: string) => void;
   onStartArchiTalkCall?: (friendKey: string) => void;
+  onRequestTeleport?: (playerId: string) => void;
   onFriendsUpdated?: () => void;
 }
 
@@ -160,6 +161,7 @@ export const MultiplayerModal: React.FC<MultiplayerModalProps> = ({
   onOpenArchiTalk,
   onOpenArchiTalkChat,
   onStartArchiTalkCall,
+  onRequestTeleport,
   onFriendsUpdated,
 }) => {
   const [tab, setTab] = useState<MultiplayerTab>('servers');
@@ -1610,30 +1612,46 @@ export const MultiplayerModal: React.FC<MultiplayerModalProps> = ({
                             </div>
                           </div>
                         </div>
-                        {peer.isFriend ? (
-                          <span className="px-2.5 py-1 rounded bg-[#14302a] text-[11px] font-semibold text-[#5df7d4] shrink-0">
-                            친구
-                          </span>
-                        ) : peer.hasOutgoing ? (
-                          <span className="px-2.5 py-1 rounded bg-[#1f2937] text-[11px] text-[#94a3b8] shrink-0">
-                            요청됨
-                          </span>
-                        ) : (
-                          <button
-                            type="button"
-                            onClick={() =>
-                              void handleSendFriendRequest(peer.playerKey, {
-                                nickname: peer.nickname,
-                                friendCode: peer.friendCode,
-                                avatarData: peer.avatarData,
-                              })
-                            }
-                            className="flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[#a855f7] hover:bg-[#b86ef9] text-white text-xs font-bold cursor-pointer whitespace-nowrap shrink-0"
-                          >
-                            <UserPlus className="w-3.5 h-3.5" />
-                            <span>{peer.hasIncoming ? '맞수락' : '친구 추가'}</span>
-                          </button>
-                        )}
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          {isInGame && onRequestTeleport && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                onRequestTeleport(peer.playerKey);
+                                onClose();
+                              }}
+                              title="이 플레이어 위치로 순간이동 요청"
+                              className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#0284c7] hover:bg-[#0369a1] text-[#f0f9ff] text-xs font-bold cursor-pointer whitespace-nowrap shadow-sm"
+                            >
+                              <Zap className="w-3 h-3 text-[#38bdf8]" />
+                              <span>이동 요청</span>
+                            </button>
+                          )}
+                          {peer.isFriend ? (
+                            <span className="px-2.5 py-1 rounded bg-[#14302a] text-[11px] font-semibold text-[#5df7d4] shrink-0">
+                              친구
+                            </span>
+                          ) : peer.hasOutgoing ? (
+                            <span className="px-2.5 py-1 rounded bg-[#1f2937] text-[11px] text-[#94a3b8] shrink-0">
+                              요청됨
+                            </span>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                void handleSendFriendRequest(peer.playerKey, {
+                                  nickname: peer.nickname,
+                                  friendCode: peer.friendCode,
+                                  avatarData: peer.avatarData,
+                                })
+                              }
+                              className="flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[#a855f7] hover:bg-[#b86ef9] text-white text-xs font-bold cursor-pointer whitespace-nowrap shrink-0"
+                            >
+                              <UserPlus className="w-3.5 h-3.5" />
+                              <span>{peer.hasIncoming ? '맞수락' : '친구 추가'}</span>
+                            </button>
+                          )}
+                        </div>
                       </div>
                     ))}
                   </div>
@@ -1700,6 +1718,20 @@ export const MultiplayerModal: React.FC<MultiplayerModalProps> = ({
                       </div>
 
                       <div className="flex items-center gap-1.5 shrink-0">
+                        {isInGame && onRequestTeleport && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              onRequestTeleport(fr.playerKey);
+                              onClose();
+                            }}
+                            title={`${fr.nickname}님 위치로 순간이동 요청`}
+                            className="flex items-center gap-1 px-2.5 py-2 rounded-lg bg-[#0284c7] hover:bg-[#0369a1] text-[#f0f9ff] text-xs font-bold cursor-pointer whitespace-nowrap shadow-sm"
+                          >
+                            <Zap className="w-3.5 h-3.5 text-[#38bdf8]" />
+                            <span>이동 요청</span>
+                          </button>
+                        )}
                         {onOpenArchiTalkChat && !fr.playerKey.startsWith('guest:') && (
                           <button
                             type="button"

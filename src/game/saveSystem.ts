@@ -14,6 +14,7 @@ import {
   Inventory,
   JewelId,
   MonsterSpecies,
+  MountType,
   PlayerClassId,
   PlayerUpgrades,
   ProficiencyId,
@@ -184,6 +185,7 @@ export interface GameSaveData {
   };
   advancementTier?: 0 | 1 | 2;
   capturedMonsters?: MonsterSpecies[];
+  unlockedMounts?: MountType[];
   equippedJewels?: Array<JewelId | null>;
   proficiencies?: Record<ProficiencyId, ProficiencyState>;
   claimedQuests: QuestId[];

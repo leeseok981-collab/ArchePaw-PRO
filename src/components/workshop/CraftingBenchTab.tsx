@@ -80,6 +80,7 @@ export const CraftingBenchTab: React.FC<CraftingBenchTabProps> = React.memo(
                 { id: 'tool', label: '도구' },
                 { id: 'weapon', label: '무기' },
                 { id: 'armor', label: '방어구' },
+                { id: 'mount', label: '탈것' },
                 { id: 'consumable', label: '물품' },
                 { id: 'upgrade', label: '강화' },
               ] as Array<{ id: CraftCategoryFilter; label: string }>

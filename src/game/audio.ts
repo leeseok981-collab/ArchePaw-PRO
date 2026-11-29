@@ -131,6 +131,150 @@ export class SoundEngine {
   private nightNextStepTime = 0;
   private nightStepIdx = 0;
 
+  // External Audio Buffers Cache (CC0 audio clips)
+  private externalAudioBuffers = new Map<string, AudioBuffer>();
+
+  public async loadExternalSound(url: string): Promise<AudioBuffer | null> {
+    if (this.externalAudioBuffers.has(url)) return this.externalAudioBuffers.get(url)!;
+    const ctx = this.ensureContext();
+    if (!ctx) return null;
+    try {
+      const res = await fetch(url);
+      if (!res.ok) return null;
+      const arrayBuf = await res.arrayBuffer();
+      const decoded = await ctx.decodeAudioData(arrayBuf);
+      this.externalAudioBuffers.set(url, decoded);
+      return decoded;
+    } catch {
+      return null;
+    }
+  }
+
+  public playExternalSound(
+    url: string,
+    volume = 0.5,
+    position?: { x: number; y: number; z: number },
+  ): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const scale = this.masterVolume * this.sfxVolume * volume;
+    if (scale <= 0.01) return;
+
+    const playWithBuffer = (buffer: AudioBuffer) => {
+      const now = ctx.currentTime;
+      const src = ctx.createBufferSource();
+      src.buffer = buffer;
+      const gain = ctx.createGain();
+      gain.gain.setValueAtTime(scale, now);
+
+      src.connect(gain);
+      if (position) {
+        const panner = this.create3DPanner(position.x, position.y, position.z, 2, 50, 1.2);
+        if (panner) {
+          gain.connect(panner);
+          panner.connect(ctx.destination);
+        } else {
+          gain.connect(ctx.destination);
+        }
+      } else {
+        gain.connect(ctx.destination);
+      }
+      src.start(now);
+    };
+
+    if (this.externalAudioBuffers.has(url)) {
+      playWithBuffer(this.externalAudioBuffers.get(url)!);
+    } else {
+      void this.loadExternalSound(url).then((buf) => {
+        if (buf) playWithBuffer(buf);
+      });
+    }
+  }
+
+  // 3D Spatial Audio Listener tracking
+  private listenerPos = { x: 0, y: 1.6, z: 0 };
+  private listenerForward = { x: 0, y: 0, z: -1 };
+  private listenerUp = { x: 0, y: 1, z: 0 };
+
+  public updateListener(
+    posX: number,
+    posY: number,
+    posZ: number,
+    forwardX = 0,
+    forwardY = 0,
+    forwardZ = -1,
+    upX = 0,
+    upY = 1,
+    upZ = 0,
+  ): void {
+    this.listenerPos.x = posX;
+    this.listenerPos.y = posY;
+    this.listenerPos.z = posZ;
+    this.listenerForward.x = forwardX;
+    this.listenerForward.y = forwardY;
+    this.listenerForward.z = forwardZ;
+    this.listenerUp.x = upX;
+    this.listenerUp.y = upY;
+    this.listenerUp.z = upZ;
+
+    const ctx = this.ctx;
+    if (!ctx) return;
+    const l = ctx.listener;
+    if (l) {
+      if (l.positionX) {
+        const t = ctx.currentTime;
+        l.positionX.setValueAtTime(posX, t);
+        l.positionY.setValueAtTime(posY, t);
+        l.positionZ.setValueAtTime(posZ, t);
+        if (l.forwardX) {
+          l.forwardX.setValueAtTime(forwardX, t);
+          l.forwardY.setValueAtTime(forwardY, t);
+          l.forwardZ.setValueAtTime(forwardZ, t);
+          l.upX.setValueAtTime(upX, t);
+          l.upY.setValueAtTime(upY, t);
+          l.upZ.setValueAtTime(upZ, t);
+        }
+      } else if (typeof l.setPosition === 'function') {
+        l.setPosition(posX, posY, posZ);
+        if (typeof l.setOrientation === 'function') {
+          l.setOrientation(forwardX, forwardY, forwardZ, upX, upY, upZ);
+        }
+      }
+    }
+  }
+
+  /**
+   * Creates a Web Audio 3D PannerNode positioned at (x, y, z) relative to the current listener.
+   */
+  public create3DPanner(
+    x: number,
+    y: number,
+    z: number,
+    refDistance = 3,
+    maxDistance = 55,
+    rolloff = 1.2,
+  ): PannerNode | null {
+    const ctx = this.ensureContext();
+    if (!ctx) return null;
+    const panner = ctx.createPanner();
+    panner.panningModel = 'HRTF';
+    panner.distanceModel = 'inverse';
+    panner.refDistance = refDistance;
+    panner.maxDistance = maxDistance;
+    panner.rolloffFactor = rolloff;
+    panner.coneInnerAngle = 360;
+
+    const t = ctx.currentTime;
+    if (panner.positionX) {
+      panner.positionX.setValueAtTime(x, t);
+      panner.positionY.setValueAtTime(y, t);
+      panner.positionZ.setValueAtTime(z, t);
+    } else if (typeof panner.setPosition === 'function') {
+      panner.setPosition(x, y, z);
+    }
+    return panner;
+  }
+
   private ensureContext(): AudioContext | null {
     if (this.muted) return null;
     if (!this.ctx && typeof window !== 'undefined') {
@@ -1029,12 +1173,13 @@ export class SoundEngine {
 
   public playFootstep(
     sprinting: boolean,
-    surfaceOrWet: boolean | 'grass' | 'wood' | 'stone' | 'water' = false,
+    surfaceOrWet: boolean | 'grass' | 'wood' | 'stone' | 'water' | 'snow' = false,
+    position?: { x: number; y: number; z: number },
   ): void {
     const ctx = this.ensureContext();
     if (!ctx || !this.noiseBuffer) return;
 
-    const surface: 'grass' | 'wood' | 'stone' | 'water' =
+    const surface: 'grass' | 'wood' | 'stone' | 'water' | 'snow' =
       typeof surfaceOrWet === 'string'
         ? surfaceOrWet
         : surfaceOrWet
@@ -1050,40 +1195,58 @@ export class SoundEngine {
     const filter = ctx.createBiquadFilter();
     filter.type = 'bandpass';
     const baseFreq =
-      surface === 'water'
-        ? 1120
-        : surface === 'stone'
-          ? 760
-          : surface === 'wood'
-            ? 520
-            : sprinting
-              ? 560
-              : 420;
+      surface === 'snow'
+        ? 1400
+        : surface === 'water'
+          ? 1120
+          : surface === 'stone'
+            ? 760
+            : surface === 'wood'
+              ? 520
+              : sprinting
+                ? 560
+                : 420;
     filter.frequency.setValueAtTime(baseFreq + Math.random() * 160, now);
-    filter.Q.setValueAtTime(surface === 'water' ? 1.8 : surface === 'stone' ? 2.4 : 1.5, now);
+    filter.Q.setValueAtTime(surface === 'snow' ? 1.2 : surface === 'water' ? 1.8 : surface === 'stone' ? 2.4 : 1.5, now);
 
     const gain = ctx.createGain();
-    const vol = (sprinting ? 0.18 : 0.125) * scale * (surface === 'water' ? 1.15 : 1.0);
+    const vol = (sprinting ? 0.18 : 0.125) * scale * (surface === 'water' || surface === 'snow' ? 1.15 : 1.0);
     gain.gain.setValueAtTime(0.001, now);
     gain.gain.linearRampToValueAtTime(vol, now + 0.01);
-    gain.gain.exponentialRampToValueAtTime(0.0008, now + (surface === 'water' ? 0.13 : 0.085));
+    gain.gain.exponentialRampToValueAtTime(0.0008, now + (surface === 'water' ? 0.13 : surface === 'snow' ? 0.11 : 0.085));
 
     src.connect(filter);
     filter.connect(gain);
-    gain.connect(ctx.destination);
-    src.start(now, Math.random() * 0.4, surface === 'water' ? 0.14 : 0.1);
+
+    // 3D Positional Audio Panning
+    let panner: PannerNode | null = null;
+    if (position) {
+      panner = this.create3DPanner(position.x, position.y, position.z, 2, 40, 1.3);
+    }
+
+    if (panner) {
+      gain.connect(panner);
+      panner.connect(ctx.destination);
+    } else {
+      gain.connect(ctx.destination);
+    }
+    src.start(now, Math.random() * 0.4, surface === 'water' ? 0.14 : surface === 'snow' ? 0.12 : 0.1);
 
     // Subtle crisp heel-tap / splash low-end thud so footsteps read clearly over BGM
     const thud = ctx.createOscillator();
     const tGain = ctx.createGain();
     thud.type = surface === 'wood' || surface === 'stone' ? 'triangle' : 'sine';
-    const thudFreq = surface === 'wood' ? 175 : surface === 'stone' ? 215 : surface === 'water' ? 290 : 125;
+    const thudFreq = surface === 'snow' ? 95 : surface === 'wood' ? 175 : surface === 'stone' ? 215 : surface === 'water' ? 290 : 125;
     thud.frequency.setValueAtTime(thudFreq + Math.random() * 22, now);
     thud.frequency.exponentialRampToValueAtTime(Math.max(48, thudFreq * 0.45), now + 0.065);
     tGain.gain.setValueAtTime((sprinting ? 0.09 : 0.062) * scale, now);
     tGain.gain.exponentialRampToValueAtTime(0.0008, now + 0.07);
     thud.connect(tGain);
-    tGain.connect(ctx.destination);
+    if (panner) {
+      tGain.connect(panner);
+    } else {
+      tGain.connect(ctx.destination);
+    }
     thud.start(now);
     thud.stop(now + 0.075);
   }
@@ -1196,10 +1359,13 @@ export class SoundEngine {
     osc2.stop(now + 0.25);
   }
 
-  public playCollectChime(): void {
+  public playCollectChime(position?: { x: number; y: number; z: number }): void {
     const ctx = this.ensureContext();
     if (!ctx) return;
     const now = ctx.currentTime;
+
+    // Use external high-quality CC0 bell chime sample alongside synth harmonic
+    this.playExternalSound('/assets/audio/bell_chime.wav', 0.45, position);
 
     const notes = [587.33, 880.0];
     notes.forEach((freq, i) => {
@@ -1212,16 +1378,29 @@ export class SoundEngine {
       gain.gain.linearRampToValueAtTime(0.09, t + 0.015);
       gain.gain.exponentialRampToValueAtTime(0.001, t + 0.22);
       osc.connect(gain);
-      gain.connect(ctx.destination);
+      if (position) {
+        const panner = this.create3DPanner(position.x, position.y, position.z, 2, 45, 1.2);
+        if (panner) {
+          gain.connect(panner);
+          panner.connect(ctx.destination);
+        } else {
+          gain.connect(ctx.destination);
+        }
+      } else {
+        gain.connect(ctx.destination);
+      }
       osc.start(t);
       osc.stop(t + 0.24);
     });
   }
 
-  public playPlantOrPlace(): void {
+  public playPlantOrPlace(position?: { x: number; y: number; z: number }): void {
     const ctx = this.ensureContext();
     if (!ctx) return;
     const now = ctx.currentTime;
+
+    // Trigger snappy crisp CC0 switch click sound effect
+    this.playExternalSound('/assets/audio/switch_click.wav', 0.55, position);
 
     const notes = [392.0, 523.25, 659.25];
     notes.forEach((freq, i) => {
@@ -1234,7 +1413,17 @@ export class SoundEngine {
       gain.gain.linearRampToValueAtTime(0.08, t + 0.015);
       gain.gain.exponentialRampToValueAtTime(0.001, t + 0.18);
       osc.connect(gain);
-      gain.connect(ctx.destination);
+      if (position) {
+        const panner = this.create3DPanner(position.x, position.y, position.z, 2, 45, 1.2);
+        if (panner) {
+          gain.connect(panner);
+          panner.connect(ctx.destination);
+        } else {
+          gain.connect(ctx.destination);
+        }
+      } else {
+        gain.connect(ctx.destination);
+      }
       osc.start(t);
       osc.stop(t + 0.2);
     });

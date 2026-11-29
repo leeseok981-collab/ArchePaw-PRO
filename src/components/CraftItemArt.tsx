@@ -573,6 +573,24 @@ export const CraftItemArt: React.FC<CraftItemArtProps> = ({
     );
   }
 
+  // Mount Saddles (탈것 안장)
+  if (itemKey.startsWith('mount:')) {
+    const isWolf = itemKey.includes('frost_wolf');
+    const isTiger = itemKey.includes('white_tiger');
+    const isStag = itemKey.includes('golden_stag');
+    const mainCol = isWolf ? '#38bdf8' : isTiger ? '#f59e0b' : isStag ? '#facc15' : '#a855f7';
+    return (
+      <svg width={size} height={size} viewBox="0 0 64 64" fill="none" className={className} aria-hidden="true">
+        <ellipse cx="32" cy="38" rx="22" ry="12" fill="#78350f" stroke="#451a03" strokeWidth="2" />
+        <ellipse cx="32" cy="36" rx="18" ry="9" fill="#9a3412" stroke="#f59e0b" strokeWidth="1.5" />
+        <path d="M22 36 Q32 46 42 36" stroke="#fbbf24" strokeWidth="3" fill="none" strokeLinecap="round" />
+        <circle cx="32" cy="24" r="8" fill={mainCol} stroke="#18181b" strokeWidth="2" />
+        <polygon points="32,18 35,26 29,26" fill="#fef08a" />
+        <path d="M16 38 L12 50 M48 38 L52 50" stroke="#facc15" strokeWidth="2.5" strokeLinecap="round" />
+      </svg>
+    );
+  }
+
   // Swords (default weapon fallback)
   const bladeColor = itemKey.includes('hunter')
     ? '#fca5a5'

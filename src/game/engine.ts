@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { tr, tx } from '../i18n';
 import {
   ActiveSummonHud,
@@ -62,6 +63,9 @@ import {
   MATERIAL_ITEMS_CATALOG,
   MaterialItemId,
   MinimapEntity,
+  MOUNT_CATALOG,
+  MountSpec,
+  MountType,
   MONSTER_SUMMON_SKILLS,
   MonsterSkillCastId,
   MonsterSpecies,
@@ -358,7 +362,7 @@ interface ActiveSummonEntity {
 }
 
 interface PlayerMountRig {
-  type: 'frost_wolf' | 'white_tiger';
+  type: MountType;
   group: THREE.Group;
   bodyGroup: THREE.Group;
   legs: THREE.Group[];
@@ -495,7 +499,8 @@ export class GameEngine {
   private spectatingPlayerId: string | null = null;
   // 탑승 동물 탈것 시스템 (Mount)
   private isMounted = false;
-  private mountType: 'frost_wolf' | 'white_tiger' = 'frost_wolf';
+  private mountType: MountType = 'frost_wolf';
+  private unlockedMounts: MountType[] = [];
   private mountRig: PlayerMountRig | null = null;
   // 주거지 가옥 수호 펫 시스템 (House Guardian Pet)
   private guardianPet: GuardianPetEntity | null = null;
@@ -508,6 +513,10 @@ export class GameEngine {
     string,
     { group: THREE.Group; ring: THREE.Mesh; beam: THREE.Mesh; expiresAt: number }
   >();
+  // 3D Footprint Decal System (발자국 시스템)
+  private footprintsGroup: THREE.Group | null = null;
+  private footprintMeshes: Array<{ mesh: THREE.Mesh; createdAt: number; life: number }> = [];
+  private footprintLeft = false;
 
   // Modular Tile-Connected ArcheAge Housing State
   private housingCounter = 1;
@@ -1249,6 +1258,9 @@ export class GameEngine {
     this.biomeDecorGroup = createBiomeAtmosphereDecorations(this.textures, !this.isSoftwareGl);
     this.scene.add(this.biomeDecorGroup);
 
+    // Load CC0 3D Models (Khronos Fox Spirit & Duck Toy) into the Open World
+    this.loadOpenWorldGltfModels();
+
     const updraftCoords: Array<[number, number]> = [
       [-52, -8],
       [-74, -12],
@@ -1302,6 +1314,71 @@ export class GameEngine {
         onResourcesChanged: () => this.rebuildResourceSpatialGrid(),
       },
       tier,
+    );
+  }
+
+  // CC0 3D Models Loader & Open-World Placement (저작권 무료 CC0 glTF 3D 모델)
+  private loadOpenWorldGltfModels(): void {
+    const loader = new GLTFLoader();
+
+    // 1. 신비로운 여우 정령 3D 모델 (Khronos CC0 Fox.glb)
+    loader.load(
+      '/assets/models/fox_spirit.glb',
+      (gltf) => {
+        const fox = gltf.scene;
+        fox.scale.setScalar(0.018); // 적절한 크기로 스케일링
+        const fx = 8.5;
+        const fz = 14.2;
+        const fy = getTerrainHeight(fx, fz);
+        fox.position.set(fx, fy, fz);
+        fox.rotation.y = -Math.PI / 3;
+
+        // Shadow & lighting materials
+        fox.traverse((child) => {
+          if (child instanceof THREE.Mesh) {
+            child.castShadow = true;
+            child.receiveShadow = true;
+          }
+        });
+
+        this.scene.add(fox);
+
+        // 정령 빛 오라 이펙트
+        const auraLight = new THREE.PointLight(0xf97316, 2.2, 8);
+        auraLight.position.set(fx, fy + 0.8, fz);
+        this.scene.add(auraLight);
+      },
+      undefined,
+      (err) => {
+        console.warn('Could not load fox_spirit.glb (fallback to procedural):', err);
+      },
+    );
+
+    // 2. 호수 수면 위의 귀여운 오리 3D 모델 (Khronos CC0 Duck.glb)
+    loader.load(
+      '/assets/models/duck_toy.glb',
+      (gltf) => {
+        const duck = gltf.scene;
+        duck.scale.setScalar(0.65);
+        const dx = -18.5;
+        const dz = 32.4;
+        const dy = getTerrainHeight(dx, dz);
+        duck.position.set(dx, dy + 0.15, dz);
+        duck.rotation.y = Math.PI / 4;
+
+        duck.traverse((child) => {
+          if (child instanceof THREE.Mesh) {
+            child.castShadow = true;
+            child.receiveShadow = true;
+          }
+        });
+
+        this.scene.add(duck);
+      },
+      undefined,
+      (err) => {
+        console.warn('Could not load duck_toy.glb (fallback to procedural):', err);
+      },
     );
   }
 
@@ -1562,6 +1639,7 @@ export class GameEngine {
     this.summonCooldowns = {};
     this.advancementTier = 0;
     this.capturedMonsters = [];
+    this.unlockedMounts = [];
     this.clearSoulWisps();
     this.clearActiveSummons();
     this.activeSkillAnim = null;
@@ -1824,28 +1902,92 @@ export class GameEngine {
 
   // ---------------- MOUNT SYSTEM (탑승 동물 탈것 시스템) ----------------
 
-  public toggleMount(preferredType?: 'frost_wolf' | 'white_tiger'): boolean {
+  public getUnlockedMounts(): MountType[] {
+    if (this.gameMode === 'creative') {
+      return ['frost_wolf', 'white_tiger', 'shadow_horse', 'golden_stag'];
+    }
+    return [...this.unlockedMounts];
+  }
+
+  public unlockMount(type: MountType, silent = false): boolean {
+    if (this.unlockedMounts.includes(type)) return false;
+    this.unlockedMounts.push(type);
+    this.mountType = type;
+    const spec = MOUNT_CATALOG.find((m) => m.id === type);
+    const name = spec?.name || type;
+    if (!silent) {
+      this.sound.playSkillSlam();
+      this.particles?.spawnBurst(this.playerX, this.playerY + 1.0, this.playerZ, 0xfacc15, 25, 4.5);
+      this.showBanner(
+        tx(
+          `[탈것 해금] 신규 탈것 '${name}'을(를) 길들여 획득했습니다! (단축키 Y 탑승)`,
+          `[Mount Unlocked] You tamed & unlocked '${name}'! (Press Y to ride)`,
+          `[騎乗解禁] 新規騎乗 '${name}' を手懐けました！（Yキーで騎乗）`,
+        ),
+      );
+    }
+    this.saveGame(true);
+    this.emitHudSnapshot();
+    return true;
+  }
+
+  public toggleMount(preferredType?: MountType): boolean {
     if (this.phase !== 'playing') return false;
     this.sound.unlock();
     if (this.isMounted) {
       this.dismount();
       return false;
     } else {
-      return this.mount(preferredType ?? this.mountType);
+      const unlocked = this.getUnlockedMounts();
+      if (unlocked.length === 0) {
+        this.sound.playWoodChop(false);
+        this.showBanner(
+          tx(
+            '[탈것 미보유] 길들인 탈것이 없습니다! 야생 동물에게 먹이(F)를 주거나 제작대에서 안장을 제작하세요.',
+            '[No Mounts] You have not tamed any mounts yet! Feed wild animals (F) or craft a saddle at a workbench.',
+            '[騎乗未所持] 手懐けた騎乗がいません！野生動物に餌(F)をあげるか製作台で鞍を作ってください。',
+          ),
+        );
+        return false;
+      }
+      const targetType = preferredType && unlocked.includes(preferredType)
+        ? preferredType
+        : unlocked.includes(this.mountType)
+          ? this.mountType
+          : unlocked[0];
+      return this.mount(targetType);
     }
   }
 
-  public mount(type: 'frost_wolf' | 'white_tiger' = 'frost_wolf'): boolean {
+  public mount(type: MountType = 'frost_wolf'): boolean {
     if (this.phase !== 'playing') return false;
+    const unlocked = this.getUnlockedMounts();
+    if (!unlocked.includes(type)) {
+      this.showBanner(
+        tx(
+          '[탈것 미해금] 아직 획득하지 않은 탈것입니다. 야생 길들이기 또는 안장 제작으로 해금하세요!',
+          '[Mount Locked] This mount is not yet unlocked! Tame wild animals or craft a saddle!',
+          '[未解禁] まだ獲得していない騎乗です。手懐けるか鞍を作って解禁しましょう！',
+        ),
+      );
+      return false;
+    }
     this.isMounted = true;
     this.mountType = type;
     this.buildMountRig(type);
-    this.particles.spawnBurst(this.playerX, this.playerY + 0.6, this.playerZ, type === 'frost_wolf' ? 0x67e8f9 : 0xfef08a, 18, 4.2);
+    const spec = MOUNT_CATALOG.find((m) => m.id === type);
+    const burstColor = type === 'frost_wolf' ? 0x67e8f9 : type === 'white_tiger' ? 0xfef08a : type === 'shadow_horse' ? 0xc084fc : 0xfde047;
+    this.particles.spawnBurst(this.playerX, this.playerY + 0.6, this.playerZ, burstColor, 20, 4.2);
     this.sound.playSkillDash();
-    const mountLabel = type === 'frost_wolf'
-      ? tx('설원 늑대', 'Frost Wolf', 'フロストウルフ')
-      : tx('백호', 'White Tiger', '白虎');
-    this.showBanner(tx(`[탈것] ${mountLabel}에 탑승했습니다! (이동 속도 +85%)`, `[Mount] Mounted ${mountLabel}! (+85% Move Speed)`, `[騎乗] ${mountLabel}に乗りました！（移動速度+85%）`));
+    const mountLabel = spec?.name ?? type;
+    const speedText = spec?.speedLabel ?? '+85%';
+    this.showBanner(
+      tx(
+        `[탈것] ${mountLabel}에 탑승했습니다! (이동 속도 ${speedText})`,
+        `[Mount] Mounted ${mountLabel}! (${speedText} Move Speed)`,
+        `[騎乗] ${mountLabel}に乗りました！（移動速度 ${speedText}）`,
+      ),
+    );
     this.emitHudSnapshot();
     return true;
   }
@@ -1866,7 +2008,7 @@ export class GameEngine {
     this.emitHudSnapshot();
   }
 
-  private buildMountRig(type: 'frost_wolf' | 'white_tiger'): void {
+  private buildMountRig(type: MountType): void {
     if (this.mountRig) {
       this.scene.remove(this.mountRig.group);
       this.disposeObject3D(this.mountRig.group);
@@ -1876,9 +2018,27 @@ export class GameEngine {
     const bodyGroup = new THREE.Group();
     group.add(bodyGroup);
 
-    const isWolf = type === 'frost_wolf';
-    const mainColor = isWolf ? 0xd0e8ff : 0xf5f5f7;
-    const accentColor = isWolf ? 0x38bdf8 : 0x1e293b;
+    let mainColor = 0xd0e8ff;
+    let accentColor = 0x38bdf8;
+    let saddleColor = 0x854d0e;
+    let goldColor = 0xf59e0b;
+
+    if (type === 'white_tiger') {
+      mainColor = 0xf8fafc;
+      accentColor = 0x1e293b;
+      saddleColor = 0x991b1b;
+      goldColor = 0xfbbf24;
+    } else if (type === 'shadow_horse') {
+      mainColor = 0x18181b;
+      accentColor = 0x581c87;
+      saddleColor = 0x3f3f46;
+      goldColor = 0xa855f7;
+    } else if (type === 'golden_stag') {
+      mainColor = 0xfef08a;
+      accentColor = 0xd97706;
+      saddleColor = 0x78350f;
+      goldColor = 0xfef08a;
+    }
 
     const bodyMat = new THREE.MeshStandardMaterial({
       color: mainColor,
@@ -1891,12 +2051,12 @@ export class GameEngine {
       metalness: 0.05,
     });
     const saddleMat = new THREE.MeshStandardMaterial({
-      color: 0x854d0e,
+      color: saddleColor,
       roughness: 0.5,
       metalness: 0.2,
     });
     const goldMat = new THREE.MeshStandardMaterial({
-      color: 0xf59e0b,
+      color: goldColor,
       roughness: 0.3,
       metalness: 0.8,
     });
@@ -1940,15 +2100,36 @@ export class GameEngine {
     nose.position.set(0, 0.22, 0.78);
     headPivot.add(nose);
 
-    // Ears
-    const earGeo = new THREE.ConeGeometry(0.12, 0.28, 4);
-    earGeo.rotateY(Math.PI / 4);
-    const leftEar = new THREE.Mesh(earGeo, darkMat);
-    leftEar.position.set(-0.2, 0.5, 0.18);
-    headPivot.add(leftEar);
-    const rightEar = new THREE.Mesh(earGeo, darkMat);
-    rightEar.position.set(0.2, 0.5, 0.18);
-    headPivot.add(rightEar);
+    // Ears / Antlers
+    if (type === 'golden_stag') {
+      // Golden Antlers
+      const antlerMat = new THREE.MeshStandardMaterial({ color: 0xfacc15, metalness: 0.85, roughness: 0.25 });
+      const mainAntlerGeo = new THREE.CylinderGeometry(0.04, 0.06, 0.7, 5);
+      const branchGeo = new THREE.CylinderGeometry(0.03, 0.04, 0.35, 4);
+      for (const side of [-1, 1]) {
+        const aPivot = new THREE.Group();
+        aPivot.position.set(side * 0.18, 0.45, 0.15);
+        aPivot.rotation.z = side * -0.35;
+        aPivot.rotation.x = -0.25;
+        const mainHorn = new THREE.Mesh(mainAntlerGeo, antlerMat);
+        mainHorn.position.y = 0.35;
+        aPivot.add(mainHorn);
+        const branch = new THREE.Mesh(branchGeo, antlerMat);
+        branch.position.set(side * 0.08, 0.45, 0.05);
+        branch.rotation.z = side * 0.6;
+        aPivot.add(branch);
+        headPivot.add(aPivot);
+      }
+    } else {
+      const earGeo = new THREE.ConeGeometry(0.12, 0.28, 4);
+      earGeo.rotateY(Math.PI / 4);
+      const leftEar = new THREE.Mesh(earGeo, darkMat);
+      leftEar.position.set(-0.2, 0.5, 0.18);
+      headPivot.add(leftEar);
+      const rightEar = new THREE.Mesh(earGeo, darkMat);
+      rightEar.position.set(0.2, 0.5, 0.18);
+      headPivot.add(rightEar);
+    }
 
     // Mane / Fur crest
     const crestGeo = new THREE.ConeGeometry(0.08, 0.25, 4);
@@ -1974,7 +2155,7 @@ export class GameEngine {
       const legMesh = new THREE.Mesh(legGeo, bodyMat);
       legMesh.position.set(0, -0.28, 0);
       legPivot.add(legMesh);
-      // Paws
+      // Paws / Hooves
       const pawGeo = new THREE.BoxGeometry(0.22, 0.12, 0.26);
       const paw = new THREE.Mesh(pawGeo, darkMat);
       paw.position.set(0, -0.58, 0.02);
@@ -2006,6 +2187,82 @@ export class GameEngine {
       tail: tailPivot,
       hopPhase: 0,
     };
+  }
+
+  // 야생 동물 탈것 매핑 및 길들이기 판정
+  public getTameMountTypeForSpecies(species: MonsterSpecies): MountType | null {
+    if (species === 'frost_wolf' || species === 'gale_wolf') {
+      return 'frost_wolf';
+    }
+    if (species === 'ember_wolf') {
+      return 'white_tiger';
+    }
+    if (species === 'meadow_boar') {
+      return 'shadow_horse';
+    }
+    if (species === 'rock_mole') {
+      return 'golden_stag';
+    }
+    return null;
+  }
+
+  public canTameWildMount(m: WorldMonster): boolean {
+    const targetType = this.getTameMountTypeForSpecies(m.species);
+    if (!targetType) return false;
+    if (this.getUnlockedMounts().includes(targetType)) return false;
+    const hasFood = this.inventory.meat >= 1 || this.inventory.apple >= 1 || this.inventory.berry >= 1 || this.inventory.carrot >= 1;
+    return hasFood;
+  }
+
+  public tameWildMount(m: WorldMonster): boolean {
+    const targetType = this.getTameMountTypeForSpecies(m.species);
+    if (!targetType) return false;
+    if (this.unlockedMounts.includes(targetType)) {
+      this.showBanner(tx('이미 길들여 해금된 탈것입니다!', 'You have already unlocked this mount!', '既に手懐けている騎乗です！'));
+      return false;
+    }
+    // 먹이 소모 (고기 > 당근 > 사과 > 산딸기 순)
+    let foodUsed = '';
+    if (this.inventory.meat >= 1) {
+      this.inventory.meat -= 1;
+      foodUsed = '고기';
+    } else if (this.inventory.carrot >= 1) {
+      this.inventory.carrot -= 1;
+      foodUsed = '당근';
+    } else if (this.inventory.apple >= 1) {
+      this.inventory.apple -= 1;
+      foodUsed = '사과';
+    } else if (this.inventory.berry >= 1) {
+      this.inventory.berry -= 1;
+      foodUsed = '산딸기';
+    } else {
+      this.showBanner(tx('길들일 먹이가 부족합니다! (고기/사과/당근/베리 필요)', 'Not enough food to tame! (Need Meat/Apple/Carrot/Berry)', '餌が足りません！'));
+      return false;
+    }
+
+    const success = Math.random() < 0.65;
+    if (success) {
+      this.unlockMount(targetType);
+      this.sound.playSkillSlam();
+      this.particles?.spawnBurst(m.x, m.y + 0.8, m.z, 0xfacc15, 30, 4.8);
+      // 길들인 몬스터는 온순해져 필드에서 퇴장
+      this.disposeMonsterInstance(m);
+      const idx = this.monsters.indexOf(m);
+      if (idx >= 0) this.monsters.splice(idx, 1);
+      return true;
+    } else {
+      this.sound.playWoodChop(false);
+      this.particles?.spawnBurst(m.x, m.y + 0.5, m.z, 0xef4444, 12, 2.5);
+      this.showBanner(
+        tx(
+          `[길들이기 실패] 야생 ${tr(m.label)}이(가) ${foodUsed}만 먹고 경계합니다! 다시 시도해보세요.`,
+          `[Taming Failed] The wild beast ate ${foodUsed} and fled slightly! Try again!`,
+          `[手懐け失敗] 野生生物が警戒しています！もう一度お試しください。`,
+        ),
+      );
+      this.emitHudSnapshot();
+      return false;
+    }
   }
 
   // ---------------- GUARDIAN PET SYSTEM (가옥 수호 펫 시스템) ----------------
@@ -7357,6 +7614,7 @@ export class GameEngine {
       },
       advancementTier: this.advancementTier,
       capturedMonsters: [...this.capturedMonsters],
+      unlockedMounts: [...this.unlockedMounts],
       proficiencies: {
         combat: { ...this.proficiencies.combat },
         logging: { ...this.proficiencies.logging },
@@ -7695,6 +7953,9 @@ export class GameEngine {
     this.capturedMonsters = Array.isArray(data.capturedMonsters)
       ? Array.from(new Set(data.capturedMonsters.filter((s): s is MonsterSpecies => Boolean(MONSTER_SUMMON_SKILLS[s]))))
       : [];
+    this.unlockedMounts = Array.isArray(data.unlockedMounts)
+      ? Array.from(new Set(data.unlockedMounts.filter((m): m is MountType => MOUNT_CATALOG.some((spec) => spec.id === m))))
+      : [];
     if (data.proficiencies) {
       for (const spec of PROFICIENCY_CATALOG) {
         const saved = data.proficiencies[spec.id];
@@ -7965,6 +8226,7 @@ export class GameEngine {
     this.summonCooldowns = {};
     this.advancementTier = 0;
     this.capturedMonsters = [];
+    this.unlockedMounts = [];
     this.clearSoulWisps();
     this.clearActiveSummons();
     this.activeSkillAnim = null;
@@ -9255,6 +9517,11 @@ export class GameEngine {
 
     if (nearest.type === 'monster') {
       const m = nearest.monster;
+      // 1. 야생 동물 탈것 길들이기 상호작용 (F 먹이 주기)
+      if (this.canTameWildMount(m)) {
+        this.tameWildMount(m);
+        return;
+      }
       if (
         this.playerClass === 'summoner' &&
         m.hp <= m.maxHp * 0.5 &&
@@ -12078,6 +12345,20 @@ export class GameEngine {
       this.observedNightWildlife = true;
     }
     this.sound.updateBgm(this.environment.nightFactor, this.phase === 'playing');
+    // Update 3D Audio Listener with camera position & orientation
+    const camFwd = new THREE.Vector3();
+    this.camera.getWorldDirection(camFwd);
+    this.sound.updateListener(
+      this.camera.position.x,
+      this.camera.position.y,
+      this.camera.position.z,
+      camFwd.x,
+      camFwd.y,
+      camFwd.z,
+      this.camera.up.x,
+      this.camera.up.y,
+      this.camera.up.z,
+    );
     this.sound.updateNatureAmbience({
       dt,
       elapsed: this.elapsedTime,
@@ -12435,7 +12716,8 @@ export class GameEngine {
       this.isFlying = false;
       this.mobileFlyDir = 0;
     }
-    const mountSpeedMult = this.isMounted ? 1.85 : 1.0;
+    const currentMountSpec = this.isMounted ? MOUNT_CATALOG.find((m) => m.id === this.mountType) : null;
+    const mountSpeedMult = this.isMounted ? (currentMountSpec?.speedMultiplier ?? 1.85) : 1.0;
     const walkSpeed = (this.isFlying
       ? 9.4 * bootsBoost
       : (this.isSwimming ? 4.85 : 5.8) * bootsBoost) * mountSpeedMult;
@@ -12732,7 +13014,8 @@ export class GameEngine {
                 : this.environment.isRaining()
                   ? 'water'
                   : 'grass';
-          this.sound.playFootstep(isSprinting, stepSurface);
+          this.sound.playFootstep(isSprinting, stepSurface, { x: this.playerX, y: groundY, z: this.playerZ });
+          this.spawnFootprintDecal(this.playerX, groundY, this.playerZ, this.playerYaw, stepSurface);
           if (isSprinting || wet) {
             this.particles.spawnBurst(
               this.playerX,
@@ -12942,6 +13225,7 @@ export class GameEngine {
       activeSkill: this.activeSkillAnim,
       skillAnimProgress: skillProgress,
       warcryActive: this.warcryBuffRemaining > 0,
+      isMounted: this.isMounted,
       heldFood: this.heldFoodMode || this.eatAnimTimer > 0 ? this.selectedFood : null,
       eatAnimProgress,
     });
@@ -13213,6 +13497,7 @@ export class GameEngine {
       }
     }
     this.updatePingBeacons(dt);
+    this.updateFootprints(dt);
     for (const wd of this.worldDoors) {
       if (Math.abs(wd.pivot.rotation.y - wd.targetAngle) > 0.002) {
         wd.pivot.rotation.y = THREE.MathUtils.damp(wd.pivot.rotation.y, wd.targetAngle, 11, dt);
@@ -14673,6 +14958,10 @@ export class GameEngine {
       };
     } else if (nearest?.type === 'monster') {
       const m = nearest.monster;
+      const tameTarget = this.getTameMountTypeForSpecies(m.species);
+      const isAlreadyUnlocked = tameTarget ? this.getUnlockedMounts().includes(tameTarget) : false;
+      const canTame = Boolean(tameTarget && !isAlreadyUnlocked && (this.inventory.meat >= 1 || this.inventory.apple >= 1 || this.inventory.berry >= 1 || this.inventory.carrot >= 1));
+
       const canCaptureLive =
         this.playerClass === 'summoner' &&
         m.hp <= m.maxHp * 0.5 &&
@@ -14688,16 +14977,24 @@ export class GameEngine {
         id: m.id,
         kind: 'monster',
         label: tr(m.label),
-        actionLabel: canCaptureLive
-          ? tx('망령 포획 (F) · 좌클릭 공격', 'Capture (F) · Left-Click Attack', '亡霊捕獲 (F) · 左クリック攻撃')
-          : tx('공격하기', 'Attack', '攻撃する'),
+        actionLabel: canTame
+          ? tx(`탈것 길들이기 (F 먹이 주기)`, `Tame Mount (F Feed)`, `騎乗手懐け (F 餌やり)`)
+          : canCaptureLive
+            ? tx('망령 포획 (F) · 좌클릭 공격', 'Capture (F) · Left-Click Attack', '亡霊捕獲 (F) · 左クリック攻撃')
+            : tx('공격하기', 'Attack', '攻撃する'),
         hp: m.hp,
         maxHp: m.maxHp,
         isDepleted: false,
         regrowProgress: 1,
-        detailText: canCaptureLive
-          ? tx('HP 50% 이하! F 키로 즉시 망령 포획 가능', 'HP ≤ 50%! Press F to capture wraith now', 'HP 50%以下！Fキーで即座に亡霊捕獲可能')
-          : dropHint,
+        detailText: canTame
+          ? tx(
+              `먹이(고기/사과/당근/베리)를 주어 신규 탈것으로 길들입니다! (성공 확률 65%)`,
+              `Feed food to tame as a mount! (65% chance)`,
+              `餌をあげて騎乗として手懐けます！（成功率65%）`,
+            )
+          : canCaptureLive
+            ? tx('HP 50% 이하! F 키로 즉시 망령 포획 가능', 'HP ≤ 50%! Press F to capture wraith now', 'HP 50%以下！Fキーで即座に亡霊捕獲可能')
+            : dropHint,
       };
     } else if (nearest?.type === 'resource') {
       const n = nearest.node;
@@ -15344,6 +15641,7 @@ export class GameEngine {
       spectatingPlayerName: this.spectatingPlayerId ? this.remotePlayers.get(this.spectatingPlayerId)?.name ?? null : null,
       isMounted: this.isMounted,
       mountType: this.isMounted ? this.mountType : null,
+      unlockedMounts: this.getUnlockedMounts(),
       guardianPetActive: Boolean(this.guardianPet),
       guardianPetHp: this.guardianPet?.hp ?? 0,
       guardianPetMaxHp: this.guardianPet?.maxHp ?? 120,
@@ -15505,6 +15803,106 @@ export class GameEngine {
       rMat.opacity = 0.55 + Math.sin(this.elapsedTime * 5.2) * 0.25;
       const bMat = entry.beam.material as THREE.MeshBasicMaterial;
       bMat.opacity = 0.22 + Math.sin(this.elapsedTime * 3.8) * 0.12;
+    }
+  }
+
+  // 3D Footprint Decal Spawning & Updating (귀여운 고양이 젤리 발자국)
+  private spawnFootprintDecal(
+    x: number,
+    y: number,
+    z: number,
+    yaw: number,
+    surface: 'grass' | 'wood' | 'stone' | 'water' | 'snow',
+  ): void {
+    if (surface === 'water') return; // 물속에서는 발자국 대신 물 파동 생성됨
+    if (!this.footprintsGroup) {
+      this.footprintsGroup = new THREE.Group();
+      this.footprintsGroup.name = 'playerFootprints';
+      this.scene.add(this.footprintsGroup);
+    }
+
+    this.footprintLeft = !this.footprintLeft;
+    const lateralOffset = (this.footprintLeft ? -1 : 1) * 0.16;
+    const sideAngle = yaw + Math.PI / 2;
+    const footX = x + Math.cos(sideAngle) * lateralOffset;
+    const footZ = z - Math.sin(sideAngle) * lateralOffset;
+
+    // Cat paw print shape (중앙 젤리 패드 + 3개의 작은 발가락 패드)
+    const pawGroup = new THREE.Group();
+    pawGroup.position.set(footX, y + 0.018, footZ);
+    pawGroup.rotation.y = yaw;
+
+    const padColor = surface === 'snow'
+      ? 0x93c5fd
+      : surface === 'stone'
+        ? 0x475569
+        : surface === 'wood'
+          ? 0x451a03
+          : 0x3f2e18; // grass soil footprint
+
+    const pawMat = new THREE.MeshBasicMaterial({
+      color: padColor,
+      transparent: true,
+      opacity: 0.65,
+      depthWrite: false,
+    });
+
+    // Main palm pad
+    const mainPad = new THREE.Mesh(new THREE.CircleGeometry(0.065, 12), pawMat);
+    mainPad.rotation.x = -Math.PI / 2;
+    mainPad.scale.set(1.1, 0.9, 1);
+    pawGroup.add(mainPad);
+
+    // 3 Cute toe pads
+    const toeGeo = new THREE.CircleGeometry(0.026, 8);
+    const toeOffsets = [
+      { x: -0.045, z: 0.065 },
+      { x: 0, z: 0.082 },
+      { x: 0.045, z: 0.065 },
+    ];
+    for (const to of toeOffsets) {
+      const toe = new THREE.Mesh(toeGeo, pawMat);
+      toe.rotation.x = -Math.PI / 2;
+      toe.position.set(to.x, 0, to.z);
+      pawGroup.add(toe);
+    }
+
+    this.footprintsGroup.add(pawGroup);
+    this.footprintMeshes.push({
+      mesh: pawGroup as unknown as THREE.Mesh,
+      createdAt: this.elapsedTime,
+      life: 8.5, // 8.5초간 서서히 페이드아웃
+    });
+
+    // 최대 32개 발자국 제한 (초과 시 가장 오래된 것 제거)
+    if (this.footprintMeshes.length > 32) {
+      const oldest = this.footprintMeshes.shift();
+      if (oldest) {
+        this.footprintsGroup.remove(oldest.mesh);
+        this.disposeObject3D(oldest.mesh);
+      }
+    }
+  }
+
+  private updateFootprints(_dt: number): void {
+    if (!this.footprintsGroup || this.footprintMeshes.length === 0) return;
+    const now = this.elapsedTime;
+    for (let i = this.footprintMeshes.length - 1; i >= 0; i--) {
+      const entry = this.footprintMeshes[i];
+      const age = now - entry.createdAt;
+      if (age >= entry.life) {
+        this.footprintsGroup.remove(entry.mesh);
+        this.disposeObject3D(entry.mesh);
+        this.footprintMeshes.splice(i, 1);
+        continue;
+      }
+      // 서서히 투명해지도록 페이드
+      const alpha = Math.max(0, 1 - age / entry.life) * 0.65;
+      entry.mesh.traverse((child) => {
+        if (child instanceof THREE.Mesh && child.material instanceof THREE.Material) {
+          child.material.opacity = alpha;
+        }
+      });
     }
   }
 

@@ -4332,6 +4332,58 @@ export interface DailyQuestsHudState {
   allClearClaimed: boolean;
 }
 
+// 탈것 종류 (Mount Type)
+export type MountType = 'frost_wolf' | 'white_tiger' | 'shadow_horse' | 'golden_stag';
+
+export interface MountSpec {
+  id: MountType;
+  name: string;
+  speedMultiplier: number;
+  speedLabel: string;
+  accentHex: string;
+  description: string;
+  howToObtain: string;
+}
+
+export const MOUNT_CATALOG: MountSpec[] = [
+  {
+    id: 'frost_wolf',
+    name: '설원 늑대',
+    speedMultiplier: 1.85,
+    speedLabel: '+85%',
+    accentHex: '#38bdf8',
+    description: '설원의 혹한을 가르는 날렵하고 강인한 빙결 늑대 탈것입니다.',
+    howToObtain: '야생 늑대에게 먹이(고기/사과) 주기 또는 제작대 안장 길들이기',
+  },
+  {
+    id: 'white_tiger',
+    name: '백호',
+    speedMultiplier: 1.95,
+    speedLabel: '+95%',
+    accentHex: '#f59e0b',
+    description: '위엄 넘치는 신수 백호로 매우 빠른 이동 속도와 위압감을 자랑합니다.',
+    howToObtain: '고대 시련 또는 작업대 [명품 호랑이 안장] 제작을 통해 해금',
+  },
+  {
+    id: 'shadow_horse',
+    name: '흑마',
+    speedMultiplier: 1.80,
+    speedLabel: '+80%',
+    accentHex: '#a855f7',
+    description: '칠흑의 갈기를 휘날리는 충직한 준마로 안정적인 장거리 질주를 제공합니다.',
+    howToObtain: '야생 동물에게 당근/밀 먹이 주기 또는 작업대 [모험가 안장] 제작',
+  },
+  {
+    id: 'golden_stag',
+    name: '황금 순록',
+    speedMultiplier: 1.90,
+    speedLabel: '+90%',
+    accentHex: '#fbbf24',
+    description: '황금빛 뿔을 가진 신비로운 숲의 수호 순록입니다.',
+    howToObtain: '숲의 야생 사슴에게 산딸기/버섯 주기 또는 마력 수정으로 길들이기',
+  },
+];
+
 export interface HudSnapshot {
   phase: GamePhase;
   gameMode: GameMode;
@@ -4435,9 +4487,10 @@ export interface HudSnapshot {
   // 관전 시스템
   spectatingPlayerId?: string | null;
   spectatingPlayerName?: string | null;
-  // 탈것 시스템 (호랑이/설원늑대)
+  // 탈것 시스템 (호랑이/설원늑대/흑마/황금순록)
   isMounted?: boolean;
-  mountType?: 'frost_wolf' | 'white_tiger' | null;
+  mountType?: MountType | null;
+  unlockedMounts?: MountType[];
   // 하우징 수호 펫 시스템
   guardianPetActive?: boolean;
   guardianPetHp?: number;

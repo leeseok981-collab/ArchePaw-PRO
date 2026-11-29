@@ -41,6 +41,7 @@ export interface CatWarriorRig {
     activeSkill?: WarriorSkillId | null;
     skillAnimProgress?: number; // 0 -> 1
     warcryActive?: boolean;
+    isMounted?: boolean;
     heldFood?: FoodId | null;
     eatAnimProgress?: number; // 0 -> 1
   }) => void;
@@ -3675,6 +3676,7 @@ export function createCatWarrior(
     activeSkill = null,
     skillAnimProgress = 0,
     warcryActive = false,
+    isMounted = false,
     heldFood = null,
     eatAnimProgress = 0,
   }) => {
@@ -3720,7 +3722,33 @@ export function createCatWarrior(
       THREE.MathUtils.damp(bodyGroup.scale.z, sxz, 18, dt),
     );
 
-    if (isSwimming) {
+    if (isMounted) {
+      // ---------------- RIDING POSTURE (동물 탈것 탑승 안장 착석 자세) ----------------
+      const ridingHop = Math.sin(time * (isSprinting ? 16 : 9.5)) * 0.08;
+      bodyGroup.position.y = 0.06 + ridingHop;
+      torso.rotation.x = THREE.MathUtils.damp(torso.rotation.x, 0.22, 10, dt);
+      torso.rotation.z = THREE.MathUtils.damp(torso.rotation.z, -smoothTurn * 0.12, 10, dt);
+
+      // Sitting legs straddling mount saddle
+      leftLeg.rotation.x = THREE.MathUtils.damp(leftLeg.rotation.x, -0.92, 12, dt);
+      leftLeg.rotation.z = THREE.MathUtils.damp(leftLeg.rotation.z, -0.32, 12, dt);
+      rightLeg.rotation.x = THREE.MathUtils.damp(rightLeg.rotation.x, -0.92, 12, dt);
+      rightLeg.rotation.z = THREE.MathUtils.damp(rightLeg.rotation.z, 0.32, 12, dt);
+      leftLegRig.knee.rotation.x = THREE.MathUtils.damp(leftLegRig.knee.rotation.x, 1.15, 12, dt);
+      rightLegRig.knee.rotation.x = THREE.MathUtils.damp(rightLegRig.knee.rotation.x, 1.15, 12, dt);
+
+      // Holding reins forward
+      leftArm.rotation.x = THREE.MathUtils.damp(leftArm.rotation.x, -1.05 + ridingHop * 0.4, 10, dt);
+      leftArm.rotation.z = THREE.MathUtils.damp(leftArm.rotation.z, 0.25, 10, dt);
+      lForearm.rotation.x = THREE.MathUtils.damp(lForearm.rotation.x, -0.52, 10, dt);
+      if (swingTimer <= 0) {
+        rightArm.rotation.x = THREE.MathUtils.damp(rightArm.rotation.x, -1.05 + ridingHop * 0.4, 10, dt);
+        rightArm.rotation.z = THREE.MathUtils.damp(rightArm.rotation.z, -0.25, 10, dt);
+        rForearm.rotation.x = THREE.MathUtils.damp(rForearm.rotation.x, -0.52, 10, dt);
+      }
+      headGroup.rotation.x = THREE.MathUtils.damp(headGroup.rotation.x, -0.12, 10, dt);
+      headGroup.rotation.y = THREE.MathUtils.damp(headGroup.rotation.y, smoothTurn * 0.15, 10, dt);
+    } else if (isSwimming) {
       // Prone freestyle/dog-paddle cat swimming animation!
       walkPhase += dt * (moveRatio > 0.08 ? (isSprinting ? 13.5 : 9.2) : 4.2);
       const stroke = Math.sin(walkPhase);

@@ -118,6 +118,8 @@ import {
   MATERIAL_ITEMS_CATALOG,
   MaterialItemId,
   MinimapEntity,
+  MOUNT_CATALOG,
+  MountType,
   QuestId,
   SEED_CATALOG,
   SeedId,
@@ -208,7 +210,8 @@ interface GameHudProps {
   onToggleCameraLock?: () => void;
   worldMapOpen?: boolean;
   onToggleWorldMap?: () => void;
-  onToggleMount?: () => void;
+  onToggleMount?: (preferredType?: MountType) => void;
+  onSelectMount?: (type: MountType) => void;
   onStopSpectating?: () => void;
   onAcceptTeleport?: () => void;
   onDeclineTeleport?: () => void;
@@ -637,6 +640,7 @@ export const GameHud: React.FC<GameHudProps> = ({
   worldMapOpen = false,
   onToggleWorldMap,
   onToggleMount,
+  onSelectMount,
   onStopSpectating,
   onAcceptTeleport,
   onDeclineTeleport,
@@ -698,6 +702,7 @@ export const GameHud: React.FC<GameHudProps> = ({
     combat: true,
     housing: true,
   });
+  const [mountMenuOpen, setMountMenuOpen] = useState(false);
 
   const isCompactMobile = isCompactViewport || mobileTouchEnabled;
   const isCompactScale = mobileUiScale === 'compact';
@@ -1407,6 +1412,44 @@ export const GameHud: React.FC<GameHudProps> = ({
         );
       })()}
 
+      {/* TOP-CENTER: Teleport Request Banner Alert (상시 눈에 띄는 화면 중앙 알림 모달) */}
+      {hud.pendingTeleportRequest && onAcceptTeleport && (
+        <div
+          className="fixed top-20 sm:top-24 left-1/2 -translate-x-1/2 z-50 flex flex-col sm:flex-row items-center gap-3 px-5 py-3 rounded-2xl bg-[#09151e]/95 border-2 border-[#38f2c8] shadow-[0_0_30px_rgba(56,242,200,0.55)] backdrop-blur-md animate-bounce"
+        >
+          <div className="flex items-center gap-2.5">
+            <div className="w-8 h-8 rounded-full bg-[#38f2c8]/20 border border-[#38f2c8] flex items-center justify-center text-[#38f2c8] text-base font-black animate-pulse">
+              ⚡
+            </div>
+            <div>
+              <div className="text-sm font-extrabold text-[#f0fdf4] tracking-wide">
+                <span className="text-[#38f2c8] underline decoration-wavy underline-offset-4">{hud.pendingTeleportRequest.fromPlayerName}</span>님이 내 위치로 순간이동을 요청했습니다!
+              </div>
+              <div className="text-[11px] text-[#94a3b8]">수락 시 해당 플레이어가 당신의 바로 옆 좌표로 즉시 이동합니다.</div>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={onAcceptTeleport}
+              className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-gradient-to-r from-[#10b981] to-[#38f2c8] hover:from-[#059669] hover:to-[#2dd4bf] text-[#022c22] text-xs font-black shadow-lg cursor-pointer transition-transform active:scale-95 whitespace-nowrap"
+            >
+              <span>⚡ 지금 수락</span>
+            </button>
+            {onDeclineTeleport && (
+              <button
+                type="button"
+                onClick={onDeclineTeleport}
+                className="px-3 py-2 rounded-xl bg-[#ef4444]/20 hover:bg-[#ef4444]/40 border border-[#ef4444]/50 text-[#fca5a5] text-xs font-bold cursor-pointer transition-colors whitespace-nowrap"
+              >
+                거절
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
       {/* TOP-CENTER: Transient World Banner Notification */}
       {hud.bannerMessage && (
         <div
@@ -1774,20 +1817,81 @@ export const GameHud: React.FC<GameHudProps> = ({
         )}
 
         {/* World Map Open Button + Quick Danger / Interest Ping Buttons + Mount Toggle */}
-        <div className="flex flex-wrap items-center justify-end gap-1 rpg-hud-panel px-1.5 py-1 rounded-lg">
+        <div className="relative flex flex-wrap items-center justify-end gap-1 rpg-hud-panel px-1.5 py-1 rounded-lg">
           {onToggleMount && (
-            <button
-              type="button"
-              onClick={onToggleMount}
-              title="탈것 탑승/해제 (이동 속도 +85%)"
-              className={`flex items-center gap-1 px-2 py-1 rounded text-[10px] sm:text-[11px] font-bold transition-colors cursor-pointer whitespace-nowrap ${
-                hud.isMounted
-                  ? 'bg-[#0284c7] border border-[#7dd3fc] text-white shadow-[0_0_12px_rgba(56,189,248,0.5)]'
-                  : 'bg-[#152a3d] hover:bg-[#1e3c57] border border-[#38bdf8]/40 text-[#bae6fd]'
-              }`}
-            >
-              <span>{hud.isMounted ? '🐎 탑승중' : '🐎 탈것'}</span>
-            </button>
+            <div className="relative flex items-center">
+              <button
+                type="button"
+                onClick={() => onToggleMount()}
+                title="탈것 탑승/해제 (단축키 Y)"
+                className={`flex items-center gap-1 px-2 py-1 rounded-l text-[10px] sm:text-[11px] font-bold transition-colors cursor-pointer whitespace-nowrap ${
+                  hud.isMounted
+                    ? 'bg-[#0284c7] border border-[#7dd3fc] text-white shadow-[0_0_12px_rgba(56,189,248,0.5)]'
+                    : 'bg-[#152a3d] hover:bg-[#1e3c57] border border-[#38bdf8]/40 text-[#bae6fd]'
+                }`}
+              >
+                <span>{hud.isMounted ? '🐎 탑승중' : '🐎 탈것'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setMountMenuOpen((v) => !v)}
+                title="보유 탈것 목록 선택 및 확인"
+                className="px-1.5 py-1 rounded-r bg-[#0e1d2c] hover:bg-[#162c42] border-y border-r border-[#38bdf8]/40 text-[#38bdf8] text-[10px] font-black cursor-pointer"
+              >
+                ▼
+              </button>
+
+              {/* Quick Mount Selector Popup */}
+              {mountMenuOpen && (
+                <div className="absolute right-0 top-full mt-1.5 z-50 w-56 rounded-xl bg-[#091522]/98 border border-[#38bdf8]/50 shadow-2xl p-2 space-y-1.5 backdrop-blur-md">
+                  <div className="flex items-center justify-between text-[11px] font-bold text-[#e2e8f0] pb-1 border-b border-white/10">
+                    <span>탈것 보관함 ({hud.unlockedMounts?.length ?? 0}/4)</span>
+                    <button
+                      type="button"
+                      onClick={() => setMountMenuOpen(false)}
+                      className="text-[#94a3b8] hover:text-white"
+                    >
+                      ✕
+                    </button>
+                  </div>
+                  <div className="space-y-1">
+                    {MOUNT_CATALOG.map((m) => {
+                      const isUnlocked = (hud.unlockedMounts ?? []).includes(m.id);
+                      const isCurrent = hud.mountType === m.id && hud.isMounted;
+                      return (
+                        <button
+                          key={m.id}
+                          type="button"
+                          disabled={!isUnlocked}
+                          onClick={() => {
+                            if (isUnlocked) {
+                              onSelectMount?.(m.id);
+                              onToggleMount(m.id);
+                              setMountMenuOpen(false);
+                            }
+                          }}
+                          className={`w-full flex items-center justify-between p-1.5 rounded text-left transition-all ${
+                            isCurrent
+                              ? 'bg-[#0284c7] text-white font-bold'
+                              : isUnlocked
+                                ? 'bg-[#132435] hover:bg-[#1b354d] text-[#e0f2fe] cursor-pointer'
+                                : 'bg-[#0d1620]/60 text-[#64748b] cursor-not-allowed opacity-60'
+                          }`}
+                        >
+                          <div className="min-w-0">
+                            <div className="text-xs truncate">{m.name}</div>
+                            <div className="text-[10px] opacity-75">{m.speedLabel} 속도</div>
+                          </div>
+                          <span className="text-[10px] font-semibold">
+                            {isCurrent ? '탑승중' : isUnlocked ? '선택' : '미길들임'}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+            </div>
           )}
           {hud.pendingTeleportRequest && onAcceptTeleport && (
             <div className="flex items-center gap-1 p-0.5 rounded bg-[#0b1b17] border border-[#38f2c8]/60 shadow-[0_0_12px_rgba(56,242,200,0.4)] animate-bounce">
@@ -4172,7 +4276,7 @@ export const GameHud: React.FC<GameHudProps> = ({
               {onToggleMount && (
                 <button
                   type="button"
-                  onClick={onToggleMount}
+                  onClick={() => onToggleMount()}
                   title="탈것 탑승/해제 (단축키 Y · 이동 속도 +85%)"
                   className={`flex items-center gap-1 px-2.5 py-1 rounded text-[11px] font-bold transition-colors cursor-pointer whitespace-nowrap ${
                     hud.isMounted

@@ -8,6 +8,7 @@ import {
   HotbarItemId,
   Inventory,
   MaterialItemId,
+  MountType,
   SPAWN_EGGS_CATALOG,
   SpawnEggId,
   WeaponId,
@@ -16,7 +17,7 @@ import { CraftItemArt } from '../CraftItemArt';
 
 export type WorkshopTab = 'forge' | 'armor' | 'inventory' | 'expand';
 export type TopSection = 'inventory' | 'craft' | 'expand' | 'guide';
-export type CraftCategoryFilter = 'all' | 'tool' | 'weapon' | 'armor' | 'consumable' | 'upgrade';
+export type CraftCategoryFilter = 'all' | 'tool' | 'weapon' | 'armor' | 'consumable' | 'upgrade' | 'mount';
 export type CreativeInventoryCategory =
   | 'all'
   | 'furniture'
@@ -69,7 +70,8 @@ export interface CraftEntry {
   maxed?: boolean;
   countBadge?: string;
   canCraft: boolean;
-  actionType: 'weapon' | 'armor' | 'potion' | 'boots';
+  actionType: 'weapon' | 'armor' | 'potion' | 'boots' | 'mount';
+  mountType?: MountType;
   weaponId?: WeaponId;
   armorId?: ArmorId;
 }

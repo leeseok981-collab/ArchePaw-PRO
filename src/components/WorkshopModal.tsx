@@ -9,6 +9,8 @@ import {
   HotbarItemId,
   HudSnapshot,
   JewelId,
+  MOUNT_CATALOG,
+  MountType,
   SpawnEggId,
   WeaponId,
   WEAPONS_CATALOG,
@@ -41,6 +43,7 @@ interface WorkshopModalProps {
   onCraftArmor: (id: ArmorId) => void;
   onEquipArmor: (id: ArmorId) => void;
   onCraftPotion: () => void;
+  onCraftMount?: (type: MountType) => void;
   onUsePotion: () => void;
   onEatFood?: (foodId?: FoodId) => void;
   onSetHotbarSlot?: (slotIndex: number, itemId: HotbarItemId) => void;
@@ -73,6 +76,7 @@ export const WorkshopModal: React.FC<WorkshopModalProps> = ({
   onCraftArmor,
   onEquipArmor,
   onCraftPotion,
+  onCraftMount,
   onUsePotion,
   onEatFood,
   onSetHotbarSlot,
@@ -265,6 +269,41 @@ export const WorkshopModal: React.FC<WorkshopModalProps> = ({
       actionType: 'boots',
     });
 
+    // Mount Saddles (탈것 안장 제작 및 해금)
+    const mountCosts: Record<MountType, Partial<Record<MaterialKey, number>>> = {
+      frost_wolf: { leather: 4, fang: 2, essence: 1 },
+      white_tiger: { leather: 6, fang: 4, essence: 2 },
+      shadow_horse: { leather: 3, wood: 4, iron: 2 },
+      golden_stag: { leather: 5, crystal: 3, essence: 2 },
+    };
+
+    for (const m of MOUNT_CATALOG) {
+      const cost = mountCosts[m.id];
+      const owned = (hud.unlockedMounts ?? []).includes(m.id);
+      const equipped = Boolean(hud.isMounted && hud.mountType === m.id);
+      const canCraft = !owned && canAffordCost(hud.inventory, cost);
+
+      list.push({
+        key: `mount:${m.id}`,
+        artKey: `mount:${m.id}`,
+        accentHex: m.accentHex,
+        category: 'mount',
+        categoryLabel: '탈것',
+        name: `${m.name} 안장`,
+        subtitle: `이동 속도 ${m.speedLabel} · ${m.howToObtain}`,
+        description: `${m.description}\n제작 완료 시 단축키 Y 또는 탈것 버튼을 통해 언제든 즉시 소환 및 탑승할 수 있습니다.`,
+        statLine: `이동 속도 ${m.speedLabel} · 단축키 Y 즉시 탑승`,
+        craftAmountText: '안장 제작 & 해금',
+        cost,
+        owned,
+        equipped,
+        countBadge: equipped ? '탑승중' : owned ? '길들임' : undefined,
+        canCraft,
+        actionType: 'mount',
+        mountType: m.id,
+      });
+    }
+
     return list;
   }, [
     hud.playerClass,
@@ -278,6 +317,9 @@ export const WorkshopModal: React.FC<WorkshopModalProps> = ({
     canCraftPotion,
     canUpgradeBoots,
     bootsCost,
+    hud.unlockedMounts,
+    hud.isMounted,
+    hud.mountType,
   ]);
 
   const filteredEntries = useMemo(() => {
@@ -313,6 +355,7 @@ export const WorkshopModal: React.FC<WorkshopModalProps> = ({
       { id: 'tool', label: '도구' },
       { id: 'weapon', label: '무기' },
       { id: 'armor', label: '방어구' },
+      { id: 'mount', label: '탈것' },
       { id: 'consumable', label: '물품' },
       { id: 'upgrade', label: '강화' },
     ];
@@ -342,9 +385,11 @@ export const WorkshopModal: React.FC<WorkshopModalProps> = ({
         if (entry.canCraft) onCraftPotion();
       } else if (entry.actionType === 'boots') {
         if (entry.canCraft) onUpgradeBoots();
+      } else if (entry.actionType === 'mount' && entry.mountType) {
+        if (entry.canCraft && onCraftMount) onCraftMount(entry.mountType);
       }
     },
-    [onEquipWeapon, onForgeWeapon, onEquipArmor, onCraftArmor, onCraftPotion, onUpgradeBoots],
+    [onEquipWeapon, onForgeWeapon, onEquipArmor, onCraftArmor, onCraftPotion, onUpgradeBoots, onCraftMount],
   );
 
   const handleToggleCraftableOnly = useCallback(() => {

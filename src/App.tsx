@@ -2175,7 +2175,8 @@ function ArchePawApp() {
                 onToggleCameraLock={handleToggleCameraLock}
                 worldMapOpen={worldMapOpen}
                 onToggleWorldMap={toggleWorldMap}
-                onToggleMount={() => engineRef.current?.toggleMount()}
+                onToggleMount={(type) => engineRef.current?.toggleMount(type)}
+                onSelectMount={(type) => engineRef.current?.mount(type)}
                 onStopSpectating={() => engineRef.current?.stopSpectating()}
                 onAcceptTeleport={() => engineRef.current?.acceptTeleportRequest()}
                 onDeclineTeleport={() => engineRef.current?.declineTeleportRequest()}
@@ -2308,6 +2309,7 @@ function ArchePawApp() {
           archiTalk.openConversationWith(friendKey);
           void archiTalk.startCall(friendKey);
         }}
+        onRequestTeleport={(pid) => engineRef.current?.requestTeleportToPlayer(pid)}
         onFriendsUpdated={() => void archiTalk.refreshBootstrap()}
       />
 
@@ -2466,6 +2468,7 @@ function ArchePawApp() {
               onCraftArmor={handleCraftArmor}
               onEquipArmor={handleEquipArmor}
               onCraftPotion={() => engineRef.current?.craftPotion()}
+              onCraftMount={(mountType) => engineRef.current?.unlockMount(mountType)}
               onUsePotion={() => engineRef.current?.usePotion()}
               onEatFood={handleEatFood}
               onSetHotbarSlot={handleSetHotbarSlot}
