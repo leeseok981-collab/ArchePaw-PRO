@@ -240,11 +240,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       onClick={onClose}
     >
       <div
-        className="w-[min(94vw,680px)] max-h-[88dvh] flex flex-col rounded-2xl bg-[#10161f]/98 border border-white/14 shadow-2xl overflow-hidden animate-ui-panel"
+        className="w-[min(94vw,680px)] max-h-[88dvh] flex flex-col rounded-2xl title-glass-card border border-[#facc15]/35 shadow-[0_20px_60px_rgba(0,0,0,0.85)] overflow-hidden animate-ui-panel gpu-layer"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
-        <div className="flex items-center justify-between px-5 py-3.5 border-b border-white/10 bg-[#141c27]">
+        <div className="flex items-center justify-between px-5 py-3.5 border-b border-[#facc15]/20 bg-gradient-to-r from-[#172232]/90 via-[#101724]/95 to-[#172232]/90">
           <div className="flex items-center gap-2.5 min-w-0">
             <Sliders className="w-5 h-5 text-[#facc15] shrink-0" />
             <div className="min-w-0">

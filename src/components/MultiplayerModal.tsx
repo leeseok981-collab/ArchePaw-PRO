@@ -418,7 +418,6 @@ export const MultiplayerModal: React.FC<MultiplayerModalProps> = ({
         setIncomingRequests(mergedIncoming);
         setOutgoingRequests(serverOutgoing);
         setRoomPeers(serverPeers);
-        onFriendsUpdated?.();
       }
     } catch {
       // ignore transient error
@@ -437,16 +436,23 @@ export const MultiplayerModal: React.FC<MultiplayerModalProps> = ({
     naverUid,
     accountKey,
     myFriendCode,
-    onFriendsUpdated,
   ]);
 
-  const refreshPings = useCallback(async () => {
+  const refreshPings = useCallback(async (showChecking = false) => {
     if (!isOnline || savedServers.length === 0) return;
-    const nextInit: Record<string, ServerPingInfo> = {};
-    for (const s of savedServers) {
-      nextInit[s.id] = { checking: true, reachable: false, playerCount: 0 };
+    if (showChecking) {
+      setPingMap((prev) => {
+        const next = { ...prev };
+        for (const s of savedServers) {
+          next[s.id] = {
+            checking: true,
+            reachable: prev[s.id]?.reachable ?? false,
+            playerCount: prev[s.id]?.playerCount ?? 0,
+          };
+        }
+        return next;
+      });
     }
-    setPingMap(nextInit);
 
     await Promise.all(
       savedServers.map(async (srv) => {
@@ -1265,7 +1271,7 @@ export const MultiplayerModal: React.FC<MultiplayerModalProps> = ({
                 <button
                   type="button"
                   disabled={!isOnline}
-                  onClick={() => void refreshPings()}
+                  onClick={() => void refreshPings(true)}
                   className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[#182230] hover:bg-[#223044] disabled:opacity-45 border border-white/10 text-xs text-[#cbd5e1] cursor-pointer"
                 >
                   <RefreshCw className="w-3.5 h-3.5" />

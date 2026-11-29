@@ -61,13 +61,14 @@ export const SecurityGatewayModal: React.FC<SecurityGatewayModalProps> = ({
 
   return (
     <div className="fixed inset-0 z-[80] flex items-center justify-center bg-[#070b12]/95 backdrop-blur-md p-4 animate-ui-backdrop">
-      <div className="w-full max-w-[480px] rounded-2xl bg-[#0f1722] border border-[#38bdf8]/40 shadow-2xl p-6 sm:p-8 flex flex-col items-center text-center space-y-6 relative overflow-hidden animate-ui-panel">
+      <div className="w-full max-w-[500px] rounded-2xl title-glass-card border border-[#facc15]/40 shadow-[0_16px_48px_rgba(0,0,0,0.85)] p-6 sm:p-8 flex flex-col items-center text-center space-y-6 relative overflow-hidden animate-ui-panel gpu-layer">
         {/* Glow backdrop accent */}
         <div className="absolute -top-24 -left-24 w-48 h-48 bg-[#38bdf8]/15 rounded-full blur-3xl pointer-events-none" />
         <div className="absolute -bottom-24 -right-24 w-48 h-48 bg-[#f59e0b]/15 rounded-full blur-3xl pointer-events-none" />
 
-        <div className="w-14 h-14 rounded-2xl bg-[#142338] border border-[#38bdf8]/50 flex items-center justify-center shadow-lg text-[#38bdf8]">
-          <ShieldCheck className="w-7 h-7" />
+        <div className="relative w-16 h-16 rounded-2xl bg-gradient-to-b from-[#1e293b] to-[#0b111a] border border-[#facc15]/60 flex items-center justify-center shadow-[0_0_24px_rgba(250,204,21,0.25)] text-[#facc15]">
+          <ShieldCheck className="w-8 h-8 drop-shadow-[0_2px_8px_rgba(250,204,21,0.5)]" />
+          <span className="absolute -top-1 -right-1 w-3 h-3 rounded-full bg-[#38bdf8] shadow-[0_0_8px_#38bdf8]" />
         </div>
 
         <div className="space-y-2">
@@ -75,7 +76,7 @@ export const SecurityGatewayModal: React.FC<SecurityGatewayModalProps> = ({
             <Lock className="w-3.5 h-3.5" />
             <span>Cloudflare Turnstile 보안 인증</span>
           </div>
-          <h1 className="text-xl sm:text-2xl font-black text-[#f8fafc] tracking-tight">
+          <h1 className="text-xl sm:text-2xl font-black tracking-tight bg-gradient-to-b from-white via-[#fef08a] to-[#f59e0b] bg-clip-text text-transparent drop-shadow-[0_2px_12px_rgba(0,0,0,0.8)]">
             아키포우 (Archepaw) 보안 게이트웨이
           </h1>
           <p className="text-xs sm:text-sm text-[#94a3b8] leading-relaxed">
@@ -107,10 +108,10 @@ export const SecurityGatewayModal: React.FC<SecurityGatewayModalProps> = ({
             type="button"
             disabled={!verified}
             onClick={onVerified}
-            className={`w-full py-3.5 px-6 rounded-xl font-bold flex items-center justify-center gap-2 shadow-lg transition-all cursor-pointer ${
+            className={`w-full py-3.5 px-6 rounded-xl font-black text-sm tracking-wide flex items-center justify-center gap-2 transition-all cursor-pointer ${
               verified
-                ? 'bg-gradient-to-r from-[#0284c7] to-[#38bdf8] text-white hover:brightness-110 shadow-[#0284c7]/30 scale-[1.01]'
-                : 'bg-[#1e293b] text-[#64748b] border border-white/5 cursor-not-allowed opacity-65'
+                ? 'title-play-button scale-[1.02] shadow-[0_8px_28px_rgba(245,158,11,0.45)]'
+                : 'bg-[#151c27] text-[#64748b] border border-white/8 cursor-not-allowed opacity-55'
             }`}
           >
             <Play className="w-4 h-4 fill-current" />

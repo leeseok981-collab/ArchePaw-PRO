@@ -5114,19 +5114,26 @@ export function createScenicWaterStructures(textures?: ProceduralTexturePack): S
       lampCage.position.set(tx, 2.24, 0);
       bg.add(lampCage);
 
-      // Sloped wooden approach ramp with side curb rails
-      const rampLen = 3.2;
+      // Extended sloped wooden approach ramp with solid abutment stone foundation so players step seamlessly onto land
+      const rampLen = 5.2;
       const rampCenterX = tx + side * (rampLen * 0.5);
-      const ramp = new THREE.Mesh(makeArchBoxGeo(rampLen, 0.16, bridgeWidth, 1.4), timberMat);
-      ramp.position.set(rampCenterX, -0.52, 0);
-      ramp.rotation.z = -side * 0.29;
+      const ramp = new THREE.Mesh(makeArchBoxGeo(rampLen, 0.18, bridgeWidth, 1.4), timberMat);
+      ramp.position.set(rampCenterX, -0.58, 0);
+      ramp.rotation.z = -side * 0.24;
       ramp.castShadow = true;
       ramp.receiveShadow = true;
       bg.add(ramp);
+
+      // Stone shore abutment block underneath the land side of the ramp
+      const abutment = new THREE.Mesh(makeArchBoxGeo(1.6, 1.2, bridgeWidth + 0.3, 1.5), stoneMat);
+      abutment.position.set(tx + side * (rampLen - 0.6), -0.98, 0);
+      abutment.receiveShadow = true;
+      bg.add(abutment);
+
       for (const rz of [-railZ, railZ] as const) {
-        const curb = new THREE.Mesh(makeArchBoxGeo(rampLen, 0.12, 0.12, 1.4), darkTimberMat);
-        curb.position.set(rampCenterX, -0.4, rz);
-        curb.rotation.z = -side * 0.29;
+        const curb = new THREE.Mesh(makeArchBoxGeo(rampLen, 0.14, 0.14, 1.4), darkTimberMat);
+        curb.position.set(rampCenterX, -0.44, rz);
+        curb.rotation.z = -side * 0.24;
         bg.add(curb);
       }
 
@@ -5134,11 +5141,11 @@ export function createScenicWaterStructures(textures?: ProceduralTexturePack): S
       decks.push({
         x: rx,
         z: rz,
-        halfW: rampLen * 0.52,
+        halfW: rampLen * 0.54,
         halfD: bridgeWidth * 0.52,
         rotY,
         topY: deckTopY - 0.46,
-        slopeX: -side * 0.48,
+        slopeX: -side * 0.42,
       });
     }
 

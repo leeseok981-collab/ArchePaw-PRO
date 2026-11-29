@@ -1173,7 +1173,7 @@ export class GameEngine {
       { x: -90.0, z: -28.0, lm: createForestTreehouseComplex(-90.0, -28.0, -0.25, this.textures) },
       { x: -96.0, z: 24.0, lm: createForestElvenShrine(-96.0, 24.0, 0.45, this.textures) },
       { x: -42.0, z: 50.0, lm: createForestHerbalistGreenhouse(-42.0, 50.0, 0.2, this.textures) },
-      { x: -62.0, z: 10.0, lm: createForestPondBoathouse(-62.0, 10.0, 0.0, this.textures) },
+      { x: -62.0, z: 4.8, lm: createForestPondBoathouse(-62.0, 4.8, 0.0, this.textures) },
     ];
     for (const entry of forestConfigs) {
       const flm = entry.lm;
